@@ -5,10 +5,11 @@ export default function ClientTabs({
   active,
 }: {
   clientId: string;
-  active: "calendar" | "plan" | "production" | "stories" | "metrics";
+  active: "calendar" | "planner" | "plan" | "production" | "stories" | "metrics";
 }) {
   const tabs = [
     { key: "calendar", label: "Calendario", href: `/clients/${clientId}` },
+    { key: "planner", label: "Planificador", href: `/clients/${clientId}/planner` },
     { key: "plan", label: "Plan de contenido IA", href: `/clients/${clientId}/plan` },
     { key: "production", label: "Guion y rodaje", href: `/clients/${clientId}/production` },
     { key: "stories", label: "Historias", href: `/clients/${clientId}/stories` },

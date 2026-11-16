@@ -260,6 +260,32 @@ async function initSchema() {
   await ensureColumn("clients", "lastSyncError TEXT");
   await ensureColumn("clients", "tokenRefreshedAt TEXT");
   await ensureColumn("clients", "igProfilePictureUrl TEXT");
+
+  // ---- Planificador (publicación programada en Instagram) ----
+  // format: REEL | POST | CARRUSEL | STORY (si es NULL se deduce de
+  //   productionNotes/mediaType como hasta ahora, ver getFormatKey).
+  // media: JSON con los archivos reales subidos (ver lib/media-store.ts).
+  // autoPublish: 1 = la tarea programada lo publicará sola a su hora. Las
+  //   piezas que ya existían quedan a 0, así que nada se publica solo sin
+  //   haberlo programado desde el Planificador.
+  // pubState/pubData: en qué paso va la subida a Instagram (contenedores,
+  //   bytes subidos...), para poder repartirla entre varias ejecuciones.
+  await ensureColumn("content_items", "format TEXT");
+  await ensureColumn("content_items", "media TEXT");
+  await ensureColumn("content_items", "autoPublish INTEGER DEFAULT 0");
+  await ensureColumn("content_items", "shareToFeed INTEGER DEFAULT 1");
+  await ensureColumn("content_items", "pubState TEXT");
+  await ensureColumn("content_items", "pubData TEXT");
+  await ensureColumn("content_items", "pubAttempts INTEGER DEFAULT 0");
+  await ensureColumn("content_items", "pubLockedUntil TEXT");
+  await ensureColumn("content_items", "permalink TEXT");
+  // Aprobación: lo que prepara el equipo (o Claude) espera el OK del
+  // responsable antes de poder publicarse. NULL = no requiere aprobación.
+  // PENDING = en Figma esperando el OK · APPROVED · CHANGES = pidió cambios.
+  await ensureColumn("content_items", "approval TEXT");
+  await ensureColumn("content_items", "approvalNote TEXT");
+  await ensureColumn("content_items", "approvedAt TEXT");
+  await ensureColumn("content_items", "figmaUrl TEXT");
 }
 
 // ---------- Tipos (idénticos a lib/db.ts) ----------
@@ -314,6 +340,19 @@ export interface ContentItem {
   metricsUpdatedAt: string | null;
   remoteId: string | null;
   productionNotes: string | null;
+  format: string | null;
+  media: string | null;
+  autoPublish: number | null;
+  shareToFeed: number | null;
+  pubState: string | null;
+  pubData: string | null;
+  pubAttempts: number | null;
+  pubLockedUntil: string | null;
+  permalink: string | null;
+  approval: string | null;
+  approvalNote: string | null;
+  approvedAt: string | null;
+  figmaUrl: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -629,6 +668,19 @@ export async function listContentItems(filter?: {
     metricsUpdatedAt: r.metricsUpdatedAt as string | null,
     remoteId: r.remoteId as string | null,
     productionNotes: r.productionNotes as string | null,
+    format: (r.format as string | null) ?? null,
+    media: (r.media as string | null) ?? null,
+    autoPublish: (r.autoPublish as number | null) ?? 0,
+    shareToFeed: (r.shareToFeed as number | null) ?? 1,
+    pubState: (r.pubState as string | null) ?? null,
+    pubData: (r.pubData as string | null) ?? null,
+    pubAttempts: (r.pubAttempts as number | null) ?? 0,
+    pubLockedUntil: (r.pubLockedUntil as string | null) ?? null,
+    permalink: (r.permalink as string | null) ?? null,
+    approval: (r.approval as string | null) ?? null,
+    approvalNote: (r.approvalNote as string | null) ?? null,
+    approvedAt: (r.approvedAt as string | null) ?? null,
+    figmaUrl: (r.figmaUrl as string | null) ?? null,
     createdAt: r.createdAt as string,
     updatedAt: r.updatedAt as string,
     client: {
@@ -677,14 +729,21 @@ export async function createContentItem(data: {
   scheduledAt: string;
   status?: string;
   productionNotes?: string | null;
+  format?: string | null;
+  media?: string | null;
+  autoPublish?: number;
+  shareToFeed?: number;
+  approval?: string | null;
+  figmaUrl?: string | null;
 }): Promise<ContentItem> {
   await ensureInit();
   const id = randomUUID();
   const ts = now();
   await run(
     `INSERT INTO content_items
-      (id, clientId, title, caption, mediaUrl, mediaType, platform, scheduledAt, status, publishedAt, errorMessage, productionNotes, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+      (id, clientId, title, caption, mediaUrl, mediaType, platform, scheduledAt, status, publishedAt, errorMessage, productionNotes,
+       format, media, autoPublish, shareToFeed, approval, figmaUrl, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       data.clientId,
@@ -696,6 +755,12 @@ export async function createContentItem(data: {
       new Date(data.scheduledAt).toISOString(),
       data.status ?? "SCHEDULED",
       data.productionNotes ?? null,
+      data.format ?? null,
+      data.media ?? null,
+      data.autoPublish ?? 0,
+      data.shareToFeed ?? 1,
+      data.approval ?? null,
+      data.figmaUrl ?? null,
       ts,
       ts,
     ]
@@ -712,7 +777,9 @@ export async function updateContentItem(id: string, data: Partial<ContentItem>):
     `UPDATE content_items SET title = ?, caption = ?, mediaUrl = ?, mediaType = ?, platform = ?,
       scheduledAt = ?, status = ?, publishedAt = ?, errorMessage = ?,
       reach = ?, likes = ?, comments = ?, saves = ?, shares = ?, profileVisits = ?, followersGained = ?, metricsUpdatedAt = ?,
-      remoteId = ?, productionNotes = ?, updatedAt = ?
+      remoteId = ?, productionNotes = ?,
+      format = ?, media = ?, autoPublish = ?, shareToFeed = ?, pubState = ?, pubData = ?, pubAttempts = ?,
+      pubLockedUntil = ?, permalink = ?, approval = ?, approvalNote = ?, approvedAt = ?, figmaUrl = ?, updatedAt = ?
      WHERE id = ?`,
     [
       merged.title,
@@ -734,6 +801,19 @@ export async function updateContentItem(id: string, data: Partial<ContentItem>):
       merged.metricsUpdatedAt,
       merged.remoteId,
       merged.productionNotes,
+      merged.format ?? null,
+      merged.media ?? null,
+      merged.autoPublish ?? 0,
+      merged.shareToFeed ?? 1,
+      merged.pubState ?? null,
+      merged.pubData ?? null,
+      merged.pubAttempts ?? 0,
+      merged.pubLockedUntil ?? null,
+      merged.permalink ?? null,
+      merged.approval ?? null,
+      merged.approvalNote ?? null,
+      merged.approvedAt ?? null,
+      merged.figmaUrl ?? null,
       merged.updatedAt,
       id,
     ]
@@ -1209,5 +1289,61 @@ export async function listConnectedClients(): Promise<Client[]> {
   await ensureInit();
   return all<Client>(
     `SELECT * FROM clients WHERE accessToken IS NOT NULL AND accessToken != '' AND igUserId IS NOT NULL AND igUserId != ''`
+  );
+}
+
+// ---------- Planificador: cola de publicación automática ----------
+
+/**
+ * Piezas que la tarea programada tiene que mover: programadas con
+ * publicación automática cuya hora cae antes de `untilIso` (se empieza a
+ * preparar el contenido en Instagram unos minutos antes de la hora, ver
+ * app/api/cron/publish/route.ts) y que no tiene ya otra ejecución entre
+ * manos (pubLockedUntil).
+ */
+export async function listDuePublications(untilIso: string): Promise<string[]> {
+  await ensureInit();
+  const rows = await all<{ id: string }>(
+    `SELECT id FROM content_items
+      WHERE autoPublish = 1 AND status = 'SCHEDULED' AND scheduledAt <= ?
+        AND (approval IS NULL OR approval = 'APPROVED')
+        AND (pubLockedUntil IS NULL OR pubLockedUntil < ?)
+      ORDER BY scheduledAt ASC LIMIT 20`,
+    [untilIso, now()]
+  );
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Reserva una pieza para que solo una ejecución (la tarea programada o el
+ * botón "Publicar ahora") la publique a la vez. Devuelve false si otra ya
+ * la tiene reservada.
+ */
+export async function claimPublication(id: string, lockSeconds: number): Promise<boolean> {
+  await ensureInit();
+  const nowIso = now();
+  const until = new Date(Date.now() + lockSeconds * 1000).toISOString();
+  const rs = await run(
+    `UPDATE content_items SET pubLockedUntil = ?
+      WHERE id = ? AND (pubLockedUntil IS NULL OR pubLockedUntil < ?)`,
+    [until, id, nowIso]
+  );
+  return rs.rowsAffected > 0;
+}
+
+export async function releasePublication(id: string) {
+  await ensureInit();
+  await run(`UPDATE content_items SET pubLockedUntil = NULL WHERE id = ?`, [id]);
+}
+
+/** Todos los clientes, solo con datos públicos (para la clave de API del Planificador). */
+export async function listClientsBasic(): Promise<
+  { id: string; name: string; igHandle: string | null; connected: number }[]
+> {
+  await ensureInit();
+  return all(
+    `SELECT id, name, igHandle,
+            (accessToken IS NOT NULL AND accessToken != '' AND igUserId IS NOT NULL AND igUserId != '') AS connected
+       FROM clients ORDER BY name`
   );
 }

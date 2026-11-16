@@ -14,7 +14,9 @@ export const FORMAT_LABELS: Record<string, string> = {
   STORY: "Historia",
 };
 
-export function getFormatKey(item: { mediaType: string; productionNotes: string | null }): string {
+export function getFormatKey(item: { mediaType: string; productionNotes: string | null; format?: string | null }): string {
+  // Formato elegido en el Planificador: manda sobre lo importado del plan.
+  if (item.format && FORMAT_LABELS[item.format]) return item.format;
   if (item.productionNotes) {
     try {
       const parsed = JSON.parse(item.productionNotes) as { format?: string | null };

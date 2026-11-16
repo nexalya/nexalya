@@ -27,7 +27,8 @@ export default async function ClientPage({
   const selectedItemId = sp.item;
   const client = await getClient(id);
   if (!client || !await userCanAccessClient(id, currentUser.id)) notFound();
-  const contentItems = await listContentItems({ clientId: id });
+  // Sin el objeto client (lleva el token de Instagram): el calendario no lo necesita.
+  const contentItems = (await listContentItems({ clientId: id })).map(({ client: _client, ...rest }) => rest);
   const isOwner = client.ownerId === currentUser.id;
   const shares = client.ownerId ? await listClientShares(id) : [];
   const teammates = isOwner ? (await listUsers()).filter((u) => u.id !== currentUser.id) : [];

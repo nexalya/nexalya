@@ -21,8 +21,13 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 const GRAPH_API_VERSION = "v21.0";
-// Solo lectura: perfil básico y métricas. No se pide permiso para publicar.
-const SCOPES = ["instagram_business_basic", "instagram_business_manage_insights"];
+// Perfil básico, métricas y publicación (el Planificador publica con este mismo token).
+const SCOPES = [
+  "instagram_business_basic",
+  "instagram_business_manage_insights",
+  // Para publicar desde el Planificador (lib/ig-publish.ts).
+  "instagram_business_content_publish",
+];
 const INVITE_DAYS = 14;
 const STATE_MINUTES = 30;
 

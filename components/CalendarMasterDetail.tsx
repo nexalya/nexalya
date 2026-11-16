@@ -41,6 +41,8 @@ const STATUS_DOT: Record<string, string> = {
 
 type Item = {
   id: string;
+  clientId: string;
+  format?: string | null;
   title: string;
   caption: string;
   mediaType: string;
@@ -117,7 +119,15 @@ export default function CalendarMasterDetail({
           <StatusSelect contentId={selected.id} status={selected.status} />
           <ScheduledAtEditor contentId={selected.id} scheduledAt={selected.scheduledAt} />
         </div>
-        <DeleteButton url={`/api/content/${selected.id}`} confirmText="¿Eliminar esta publicación?" />
+        <div className="flex items-center gap-3">
+          <a
+            href={`/clients/${selected.clientId}/planner?item=${selected.id}`}
+            className="text-xs font-medium text-brand-700 hover:underline"
+          >
+            Programar en el Planificador →
+          </a>
+          <DeleteButton url={`/api/content/${selected.id}`} confirmText="¿Eliminar esta publicación?" />
+        </div>
       </div>
       <ProductionDetail item={selected} />
     </div>
