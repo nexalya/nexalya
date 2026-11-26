@@ -46,7 +46,10 @@ function secret(): string {
 // la caducidad, firmados con el App Secret para que nadie pueda fabricar
 // uno para otro cliente.
 
-type Signed = { c: string; exp: number; k: "invite" | "state"; from?: "invite" | "app" };
+type Signed = { c: string; exp: number; k: "invite" | "state"; from?: OAuthFrom };
+
+// Desde dónde se lanzó la conexión, para volver al sitio correcto.
+export type OAuthFrom = "invite" | "app" | "onboarding";
 
 function sign(payload: Signed): string {
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
@@ -80,7 +83,7 @@ export function readInviteToken(token: string): { clientId: string } | null {
   return p ? { clientId: p.c } : null;
 }
 
-export function readState(state: string): { clientId: string; from: "invite" | "app" } | null {
+export function readState(state: string): { clientId: string; from: OAuthFrom } | null {
   const p = verify(state, "state");
   return p ? { clientId: p.c, from: p.from ?? "app" } : null;
 }
@@ -96,7 +99,7 @@ export function redirectUri(requestOrigin: string): string {
   return `${siteUrl(requestOrigin)}/api/instagram/oauth/callback`;
 }
 
-export function buildAuthorizeUrl(clientId: string, from: "invite" | "app", requestOrigin: string): string {
+export function buildAuthorizeUrl(clientId: string, from: OAuthFrom, requestOrigin: string): string {
   const state = sign({ c: clientId, exp: Date.now() + STATE_MINUTES * 60000, k: "state", from });
   const params = new URLSearchParams({
     client_id: process.env.INSTAGRAM_APP_ID!,

@@ -185,7 +185,7 @@ export default function PlannerView({
             )}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex rounded-lg bg-slate-100 p-0.5 text-sm">
             {(
               [
@@ -197,7 +197,7 @@ export default function PlannerView({
               <button
                 key={v}
                 onClick={() => setView(v)}
-                className={`px-3 py-1.5 rounded-md font-medium ${view === v ? "bg-white shadow-sm text-brand-700" : "text-slate-500 hover:text-slate-700"}`}
+                className={`tap px-3 py-1.5 rounded-md font-medium ${view === v ? "bg-white shadow-sm text-brand-700" : "text-slate-500 hover:text-slate-700"}`}
               >
                 {label}
               </button>
@@ -249,10 +249,10 @@ export default function PlannerView({
         <div className="flex items-center gap-1">
           {view !== "queue" && (
             <>
-              <button onClick={() => shift(-1)} className="h-8 w-8 rounded-lg hover:bg-white text-slate-500" aria-label="Anterior">‹</button>
-              <button onClick={() => shift(1)} className="h-8 w-8 rounded-lg hover:bg-white text-slate-500" aria-label="Siguiente">›</button>
+              <button onClick={() => shift(-1)} className="tap tap-w h-8 w-8 rounded-lg hover:bg-white text-slate-500" aria-label="Anterior">‹</button>
+              <button onClick={() => shift(1)} className="tap tap-w h-8 w-8 rounded-lg hover:bg-white text-slate-500" aria-label="Siguiente">›</button>
               <h2 className="ml-1 font-semibold text-slate-800">{title}</h2>
-              <button onClick={goToday} className="ml-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50">
+              <button onClick={goToday} className="tap tap-w ml-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50">
                 Hoy
               </button>
             </>
@@ -377,7 +377,7 @@ function FilterChip({ active, onClick, label }: { active: boolean; onClick: () =
   return (
     <button
       onClick={onClick}
-      className={`rounded-full border px-3 py-1 text-xs font-medium ${
+      className={`tap rounded-full border px-3 py-1 text-xs font-medium ${
         active ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
       }`}
     >

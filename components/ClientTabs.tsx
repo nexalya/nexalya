@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 
 export default function ClientTabs({
@@ -16,21 +19,33 @@ export default function ClientTabs({
     { key: "metrics", label: "Métricas", href: `/clients/${clientId}/metrics` },
   ] as const;
 
+  // Cápsula: pista gris con la pestaña activa en blanco. En pantallas
+  // estrechas se desplaza en horizontal en vez de partirse en dos filas.
+  // En móvil la pestaña activa puede quedar fuera de la vista (p. ej.
+  // Métricas, la última): se desplaza la pista para que se vea.
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navRef.current;
+    const el = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!nav || !el || nav.scrollWidth <= nav.clientWidth) return;
+    const a = el.getBoundingClientRect(), b = nav.getBoundingClientRect();
+    nav.scrollLeft += a.left - b.left - (b.width - a.width) / 2;
+  }, [active]);
+
   return (
-    <div className="flex flex-wrap gap-1 border-b border-slate-200">
-      {tabs.map((t) => (
-        <Link
-          key={t.key}
-          href={t.href}
-          className={`px-3 sm:px-4 py-2 text-sm font-medium border-b-2 -mb-px flex-shrink-0 whitespace-nowrap ${
-            active === t.key
-              ? "border-brand-600 text-brand-700"
-              : "border-transparent text-slate-500 hover:text-slate-700"
-          }`}
-        >
-          {t.label}
-        </Link>
-      ))}
-    </div>
+    <nav ref={navRef} aria-label="Secciones del cliente" className="-mx-1 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
+      <div className="seg bg-canvas-deep/70">
+        {tabs.map((t) => (
+          <Link
+            key={t.key}
+            href={t.href}
+            aria-current={active === t.key ? "page" : undefined}
+            className={`seg-item ${active === t.key ? "seg-item-active" : ""}`}
+          >
+            {t.label}
+          </Link>
+        ))}
+      </div>
+    </nav>
   );
 }

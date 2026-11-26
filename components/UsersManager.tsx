@@ -20,9 +20,13 @@ function formatDate(iso: string) {
 export default function UsersManager({
   initialUsers,
   currentUserId,
+  canManage = false,
 }: {
   initialUsers: PublicUser[];
   currentUserId: string;
+  // Solo el responsable de la cuenta (dueño del espacio de trabajo) puede
+  // añadir o eliminar personas.
+  canManage?: boolean;
 }) {
   const router = useRouter();
   const [users, setUsers] = useState(initialUsers);
@@ -100,7 +104,7 @@ export default function UsersManager({
             </div>
             <div className="flex items-center gap-3">
               <span className="text-xs text-slate-400">Desde {formatDate(u.createdAt)}</span>
-              {u.id !== currentUserId && (
+              {canManage && u.id !== currentUserId && (
                 <button
                   onClick={() => handleDelete(u.id)}
                   className="text-xs text-red-600 hover:text-red-800"
@@ -113,7 +117,7 @@ export default function UsersManager({
         ))}
       </div>
 
-      {!open ? (
+      {!canManage ? null : !open ? (
         <button
           onClick={() => setOpen(true)}
           className="rounded-md bg-brand-600 text-white text-sm font-medium px-4 py-2 hover:bg-brand-700"
@@ -129,7 +133,7 @@ export default function UsersManager({
               required
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+              className="tap w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
           <div>
@@ -139,7 +143,7 @@ export default function UsersManager({
               required
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+              className="tap w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
           <div className="flex gap-2">

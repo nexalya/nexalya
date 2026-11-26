@@ -297,7 +297,7 @@ export default function InstagramConnectionForm({
       <div className="flex flex-wrap items-center gap-3">
       <button
         onClick={() => setSectionOpen((v) => !v)}
-        className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+        className={`tap inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
           connected
             ? "bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100"
             : "bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100"
@@ -336,7 +336,7 @@ function InstagramProfileLink({ username, pictureUrl }: { username: string; pict
       href={`https://www.instagram.com/${encodeURIComponent(username)}/`}
       target="_blank"
       rel="noreferrer"
-      className="inline-flex items-center gap-2 text-sm text-slate-700 hover:text-slate-900 group"
+      className="tap inline-flex items-center gap-2 text-sm text-slate-700 hover:text-slate-900 group"
       title="Abrir el perfil en Instagram"
     >
       <span className="relative flex-shrink-0">

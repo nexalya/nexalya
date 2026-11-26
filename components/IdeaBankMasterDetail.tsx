@@ -41,7 +41,7 @@ export default function IdeaBankMasterDetail({ items }: { items: IdeaItem[] }) {
   const selected = items.find((i) => i.id === selectedId) ?? items[0];
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-4 items-start">
+    <div className="grid grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)] gap-4 items-start">
       <div className="card divide-y divide-slate-100 lg:max-h-[480px] lg:overflow-y-auto">
         {items.map((item) => {
           const isSelected = item.id === selected?.id;

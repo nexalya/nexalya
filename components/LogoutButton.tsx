@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { IconLogout } from "@/components/ui/icons";
 
 export default function LogoutButton() {
   const router = useRouter();
@@ -20,11 +21,14 @@ export default function LogoutButton() {
 
   return (
     <button
+      type="button"
       onClick={handleLogout}
       disabled={loading}
-      className="text-slate-400 hover:text-slate-700"
+      title="Cerrar sesión"
+      aria-label="Cerrar sesión"
+      className="tap tap-w rounded-full p-2 text-ink-3 transition-colors hover:bg-canvas hover:text-ink disabled:opacity-50"
     >
-      {loading ? "Saliendo…" : "Salir"}
+      <IconLogout size={17} />
     </button>
   );
 }

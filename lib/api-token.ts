@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { userCanAccessClient } from "@/lib/db-turso";
+import { getClient, userCanAccessClient, INTERNAL_WORKSPACE_ID } from "@/lib/db-turso";
 
 /**
  * Clave de API del Planificador (variable PLANNER_API_TOKEN): la usa
@@ -26,7 +26,16 @@ export async function authorizeForClient(
   req: NextRequest,
   clientId: string
 ): Promise<{ ok: true; via: "user" | "api" } | { ok: false; status: number; error: string }> {
-  if (isPlannerApiRequest(req)) return { ok: true, via: "api" };
+  if (isPlannerApiRequest(req)) {
+    // El token del Planificador es una herramienta interna del equipo de
+    // Innovapro: solo vale para clientes de su espacio de trabajo, nunca
+    // para cuentas registradas por otros.
+    const client = await getClient(clientId);
+    if (!client || client.workspaceId !== INTERNAL_WORKSPACE_ID) {
+      return { ok: false, status: 403, error: "Este cliente no es accesible con el token del Planificador." };
+    }
+    return { ok: true, via: "api" };
+  }
   const user = await getCurrentUser();
   if (!user) return { ok: false, status: 401, error: "No autenticado." };
   if (!(await userCanAccessClient(clientId, user.id))) {

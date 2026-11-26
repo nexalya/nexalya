@@ -31,7 +31,7 @@ export default async function ClientPage({
   const contentItems = (await listContentItems({ clientId: id })).map(({ client: _client, ...rest }) => rest);
   const isOwner = client.ownerId === currentUser.id;
   const shares = client.ownerId ? await listClientShares(id) : [];
-  const teammates = isOwner ? (await listUsers()).filter((u) => u.id !== currentUser.id) : [];
+  const teammates = isOwner ? (await listUsers(currentUser.workspaceId)).filter((u) => u.id !== currentUser.id) : [];
   const hidden = await isClientHidden(id, currentUser.id);
 
   return (

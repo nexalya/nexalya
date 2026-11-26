@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import {
   createSession,
   createUser,
+  createWorkspace,
+  deleteWorkspace,
   deleteSession,
   getSessionUser,
   getUserByEmailWithHash,
@@ -49,8 +51,80 @@ export function generateTempPassword(): string {
 
 // ---- cuentas ----
 
-export async function registerUser(data: { name: string; email: string; password: string }): Promise<PublicUser> {
-  return await createUser({ name: data.name, email: data.email, passwordHash: hashPassword(data.password) });
+// Usuario nuevo dentro de un espacio de trabajo que ya existe (cuando el
+// dueño invita a alguien de su equipo).
+export async function registerUser(data: {
+  name: string;
+  email: string;
+  password: string;
+  workspaceId: string;
+  workspaceRole?: "owner" | "member";
+}): Promise<PublicUser> {
+  return await createUser({
+    name: data.name,
+    email: data.email,
+    passwordHash: hashPassword(data.password),
+    workspaceId: data.workspaceId,
+    workspaceRole: data.workspaceRole ?? "member",
+  });
+}
+
+// ---- registro público (cuentas nuevas de Nexalya) ----
+//
+// Cerrado por defecto. SIGNUP_OPEN=true lo abre a cualquiera; si además (o
+// en vez de eso) hay SIGNUP_CODE, hace falta ese código para registrarse:
+// sirve para la beta con cuentas de confianza.
+
+export const MIN_PASSWORD_LENGTH = 8;
+
+export function signupMode(): "closed" | "code" | "open" {
+  if (process.env.SIGNUP_CODE) return "code";
+  if (process.env.SIGNUP_OPEN === "true") return "open";
+  return "closed";
+}
+
+export function checkSignupCode(code: string | undefined): boolean {
+  const mode = signupMode();
+  if (mode === "open") return true;
+  if (mode === "closed") return false;
+  const expected = process.env.SIGNUP_CODE ?? "";
+  const a = Buffer.from(code ?? "");
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** Presupuesto mensual de IA de una cuenta nueva (en dólares). */
+export function defaultAiBudgetUsd(): number {
+  const v = Number(process.env.AI_DEFAULT_MONTHLY_BUDGET_USD);
+  return Number.isFinite(v) && v > 0 ? v : 1.5;
+}
+
+/** Crea una cuenta nueva: su espacio de trabajo y su primer usuario (dueño). */
+export async function registerAccount(data: {
+  name: string;
+  email: string;
+  password: string;
+  workspaceName: string;
+  kind: string | null;
+}): Promise<PublicUser> {
+  const workspace = await createWorkspace({
+    name: data.workspaceName,
+    kind: data.kind,
+    aiMonthlyBudgetUsd: defaultAiBudgetUsd(),
+  });
+  try {
+    return await registerUser({
+      name: data.name,
+      email: data.email,
+      password: data.password,
+      workspaceId: workspace.id,
+      workspaceRole: "owner",
+    });
+  } catch (err) {
+    // Si el usuario no se pudo crear (email repetido), no dejar un espacio vacío.
+    await deleteWorkspace(workspace.id);
+    throw err;
+  }
 }
 
 export async function verifyLogin(email: string, password: string): Promise<PublicUser | null> {

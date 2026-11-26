@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { startAndWaitAiJob } from "@/lib/ai-job-client";
 
 export default function GeneratePlanButton({ clientId, label }: { clientId: string; label?: string }) {
   const router = useRouter();
@@ -12,9 +13,9 @@ export default function GeneratePlanButton({ clientId, label }: { clientId: stri
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/clients/${clientId}/plan`, { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "No se pudo generar el plan.");
+      // La generación va en segundo plano (tarda varios minutos); aquí solo
+      // se espera a que termine para recargar.
+      await startAndWaitAiJob(`/api/clients/${clientId}/plan`, {});
       router.refresh();
     } catch (err) {
       setError((err as Error).message);
@@ -26,7 +27,7 @@ export default function GeneratePlanButton({ clientId, label }: { clientId: stri
   return (
     <div>
       <button onClick={handleGenerate} disabled={loading} className="btn-primary">
-        {loading ? "Investigando tendencias y escribiendo el plan… (puede tardar 1-2 min)" : label || "Generar / actualizar plan"}
+        {loading ? "Investigando tendencias y escribiendo el plan… (unos minutos; puedes seguir en otra pestaña)" : label || "Generar / actualizar plan"}
       </button>
       {error && (
         <div className="mt-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3 max-w-xl whitespace-pre-wrap">

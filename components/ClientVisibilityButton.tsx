@@ -49,7 +49,7 @@ export default function ClientVisibilityButton({
         disabled={loading}
         title={title}
         aria-label={label}
-        className="rounded-md p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+        className="tap tap-w rounded-md p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
       >
         {hidden ? <EyeIcon /> : <EyeOffIcon />}
       </button>

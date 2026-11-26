@@ -77,7 +77,15 @@ export type GeneratedPlan = {
   plan: PlanItemInput[];
   ideas: IdeaBankItemInput[];
   model: string;
+  // Coste estimado de la llamada en dólares (para el límite mensual de IA
+  // de cada cuenta, ver lib/ai-budget.ts).
+  costUsd: number;
 };
+
+// AI_MODE=mock: no se llama a Anthropic y se devuelve un plan/análisis de
+// ejemplo. Para el entorno de pruebas (sandbox) y para probar el
+// onboarding sin gastar saldo.
+const isMock = () => process.env.AI_MODE === "mock";
 
 const WEEKDAYS_ES = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 
@@ -250,6 +258,32 @@ o escala lo que funcionó, y cambia de ángulo o formato lo que no. Si detectas 
 dilo explícitamente en "trendsSummary".`;
 }
 
+// Lo que la marca puede producir de verdad. Un plan que no se puede
+// ejecutar no sirve: si no graba vídeo no hay Reels con persona a cámara, y
+// el número de piezas de feed no pasa de su capacidad semanal.
+function capacityBlock(client: Client): string {
+  const lines: string[] = [];
+  const cap: Record<string, string> = {
+    "1-2": "como máximo 2 publicaciones de feed por semana",
+    "3-4": "entre 3 y 4 publicaciones de feed por semana",
+    "5+": "5 o más publicaciones de feed por semana",
+  };
+  if (client.weeklyCapacity && cap[client.weeklyCapacity]) {
+    lines.push(`- Capacidad real de producción: ${cap[client.weeklyCapacity]}. RESPÉTALA: no propongas más piezas de feed por semana que esto.`);
+  }
+  if (client.canRecordVideo === 0) {
+    lines.push("- NO puede grabar vídeo: no propongas Reels grabados; usa carruseles, posts y, si acaso, reels hechos solo con fotos, texto animado o vídeo de stock.");
+  } else if (client.canRecordVideo === 1) {
+    lines.push(`- Puede grabar vídeo.${client.onCamera ? ` Quién puede salir a cámara: ${client.onCamera}.` : ""}`);
+  }
+  if (client.hasOwnPhotos === 0) {
+    lines.push("- No tiene fotos propias de calidad: indica en cada pieza si hace falta foto de stock, imagen generada o diseño solo con texto.");
+  } else if (client.hasOwnPhotos === 1) {
+    lines.push("- Tiene fotos propias del negocio: aprovéchalas en las piezas.");
+  }
+  return lines.length ? lines.join("\n") : "- Capacidad de producción: no especificada; propón un ritmo realista para un equipo pequeño.";
+}
+
 function buildPrompt(
   client: Client,
   periodDays: number,
@@ -289,6 +323,9 @@ FICHA DE LA MARCA
 - Identidad visual (colores, estética, qué NO usar visualmente): ${client.visualIdentity || "no especificada"}
 - Notas internas: ${client.notes || "ninguna"}
 - Notas adicionales del brief: ${client.brandBrief || "ninguna"}
+- Ciudad / mercado: ${client.city || "no especificado"}
+- Objetivo principal en redes: ${client.goal || "no especificado"}
+${capacityBlock(client)}
 - ${pillarsBlock}
 
 Trata "Qué evitar / límites no negociables" como límites DUROS, no como sugerencias: si
@@ -440,6 +477,13 @@ ${VIRAL_HOOKS.map((h) => `   - ${h}`).join("\n")}
 // en vez de tratarlo como error y perder lo ya pagado.
 
 const MAX_CONTINUATIONS = 2;
+
+/** Error de una llamada que ya había gastado algo: lleva el coste para poder descontarlo. */
+export class AiCallError extends Error {
+  constructor(message: string, public costUsd: number) {
+    super(message);
+  }
+}
 // Precio de claude-sonnet-5 por millón de tokens (entrada / salida), y de
 // cada búsqueda web. Si se cambia de modelo hay que actualizarlo.
 const PRICE_IN = 2 / 1e6;
@@ -458,7 +502,7 @@ async function callClaudeWithWeb(
   apiKey: string,
   prompt: string,
   opts: { maxTokens: number; searches: number; label: string }
-): Promise<string> {
+): Promise<{ text: string; costUsd: number }> {
   const client = new Anthropic({ apiKey });
   const tools = [{ type: "web_search_20250305" as const, name: "web_search" as const, max_uses: opts.searches }];
   const messages: Anthropic.MessageParam[] = [{ role: "user", content: prompt }];
@@ -493,7 +537,7 @@ async function callClaudeWithWeb(
         .finalMessage();
     } catch (err) {
       if (err instanceof Anthropic.APIError) {
-        throw new Error(`Error llamando a la API de Claude (${err.status ?? "red"}): ${err.message.slice(0, 300)}`);
+        throw new AiCallError(`Error llamando a la API de Claude (${err.status ?? "red"}): ${err.message.slice(0, 300)}`, cost());
       }
       throw err;
     }
@@ -512,8 +556,9 @@ async function callClaudeWithWeb(
     if (message.stop_reason === "pause_turn") {
       if (cost() >= MAX_COST_USD) {
         logUsage();
-        throw new Error(
-          `Se ha parado la generación para no pasar de ${MAX_COST_USD} $ de gasto (lleva ~${cost().toFixed(2)} $). Inténtalo con un periodo de plan más corto.`
+        throw new AiCallError(
+          `Se ha parado la generación para no pasar de ${MAX_COST_USD} $ de gasto (lleva ~${cost().toFixed(2)} $). Inténtalo con un periodo de plan más corto.`,
+          cost()
         );
       }
       messages.push({ role: "assistant", content: message.content });
@@ -522,17 +567,18 @@ async function callClaudeWithWeb(
 
     logUsage();
     if (message.stop_reason === "refusal") {
-      throw new Error("Claude ha rechazado esta petición. Revisa la ficha del cliente y vuelve a intentarlo.");
+      throw new AiCallError("Claude ha rechazado esta petición. Revisa la ficha del cliente y vuelve a intentarlo.", cost());
     }
     if (message.stop_reason === "max_tokens") {
-      throw new Error(
-        "La respuesta de Claude se ha cortado por larga antes de terminar. Prueba con un periodo de plan más corto en la ficha del cliente."
+      throw new AiCallError(
+        "La respuesta de Claude se ha cortado por larga antes de terminar. Prueba con un periodo de plan más corto en la ficha del cliente.",
+        cost()
       );
     }
-    return texts.join("\n");
+    return { text: texts.join("\n"), costUsd: cost() };
   }
   logUsage();
-  throw new Error("Claude no terminó la investigación tras varios intentos. Inténtalo de nuevo en unos minutos.");
+  throw new AiCallError("Claude no terminó la investigación tras varios intentos. Inténtalo de nuevo en unos minutos.", cost());
 }
 
 export async function generateContentPlan(
@@ -550,16 +596,19 @@ export async function generateContentPlan(
     instagramPerformanceContext?: string | null;
     // YYYY-MM-DD; por defecto hoy.
     startDate?: string;
+    // Días del plan; por defecto los de la ficha del cliente (30).
+    periodDays?: number;
   }
 ): Promise<GeneratedPlan> {
+  const periodDays = opts?.periodDays || client.planPeriodDays || 30;
+  if (isMock()) return mockPlan(client, periodDays, opts?.startDate);
+
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
     throw new Error(
       "Falta ANTHROPIC_API_KEY. Añade tu clave de API en el archivo .env.local (ver README) y reinicia el servidor."
     );
   }
-
-  const periodDays = client.planPeriodDays || 30;
 
   let recentContext = "Esta es la primera vez que se genera un plan para esta marca.";
   if (opts?.recentPlanItems?.length) {
@@ -578,7 +627,7 @@ export async function generateContentPlan(
   // 32k de salida (en streaming): con el guion de producción por pieza un
   // plan de 30 días pasa de 16k y, si se corta, se pierde la llamada
   // entera. Solo se paga lo que se genera de verdad.
-  const fullText = await callClaudeWithWeb(apiKey, prompt, {
+  const { text: fullText, costUsd } = await callClaudeWithWeb(apiKey, prompt, {
     maxTokens: 32000,
     searches: 3,
     label: `plan ${client.name}`,
@@ -586,14 +635,14 @@ export async function generateContentPlan(
 
   const match = fullText.match(/```json\s*([\s\S]*?)\s*```/) || fullText.match(/(\{[\s\S]*\})/);
   if (!match) {
-    throw new Error("Claude no devolvió el plan en el formato esperado. Respuesta: " + fullText.slice(0, 500));
+    throw new AiCallError("Claude no devolvió el plan en el formato esperado. Respuesta: " + fullText.slice(0, 500), costUsd);
   }
 
   let parsed: { trendsSummary?: string; plan?: PlanItemInput[]; ideas?: IdeaBankItemInput[] };
   try {
     parsed = JSON.parse(match[1]);
   } catch {
-    throw new Error("No se pudo interpretar el JSON devuelto por Claude.");
+    throw new AiCallError("No se pudo interpretar el JSON devuelto por Claude.", costUsd);
   }
 
   const plan = (parsed.plan || []).map((p) => ({
@@ -606,6 +655,45 @@ export async function generateContentPlan(
     plan,
     ideas: parsed.ideas || [],
     model: DEFAULT_MODEL,
+    costUsd,
+  };
+}
+
+function mockPlan(client: Client, periodDays: number, startDate?: string): GeneratedPlan {
+  const start = startDate ? new Date(`${startDate}T12:00:00Z`) : new Date();
+  const formats = client.canRecordVideo === 0 ? ["Carrusel", "Post", "Carrusel"] : ["Reel", "Carrusel", "Post"];
+  const perWeek = client.weeklyCapacity === "1-2" ? 2 : client.weeklyCapacity === "5+" ? 5 : 3;
+  const step = Math.max(1, Math.round(7 / perWeek));
+  const plan: PlanItemInput[] = [];
+  for (let d = 0, n = 0; d < periodDays; d += step, n++) {
+    const date = new Date(start.getTime() + d * 86400000).toISOString().slice(0, 10);
+    const format = formats[n % formats.length];
+    plan.push({
+      date,
+      format,
+      family: "Ejemplo",
+      topic: `[Prueba] Pieza ${n + 1} para ${client.name}`,
+      objective: client.goal || "Alcance",
+      kpi: "Guardados",
+      keyword: `prueba-${n + 1}`,
+      notes: "Stories: encuesta sobre el tema del día.",
+      caption: `Texto de ejemplo de la pieza ${n + 1}. (Generado en modo de pruebas, sin IA.)`,
+      production: {
+        whoAppears: client.onCamera || "Solo producto",
+        materials: "—",
+        validateBeforePublish: "—",
+        approval: "Pendiente",
+        steps: [{ label: format === "Reel" ? "0-3 s" : "Diapositiva 1", function: "Hook", action: "Ejemplo", onScreenText: "Ejemplo" }],
+        stories: [{ label: "Frame 1", onScreenText: "¿Te pasa?", action: "Pregunta", notes: "Encuesta: Sí / No" }],
+      },
+    } as PlanItemInput);
+  }
+  return {
+    trendsSummary: "Plan de prueba generado sin IA (AI_MODE=mock).",
+    plan,
+    ideas: [{ priority: "Media", family: "Ejemplo", idea: "Idea de reserva de prueba" } as IdeaBankItemInput],
+    model: "mock",
+    costUsd: 0,
   };
 }
 
@@ -638,6 +726,7 @@ export type BrandAnalysis = {
   visualIdentity: string;
   contentPillars: ContentPillar[];
   summary: string;
+  costUsd?: number;
 };
 
 export async function analyzeExistingBrand(input: {
@@ -648,6 +737,18 @@ export async function analyzeExistingBrand(input: {
 }): Promise<BrandAnalysis> {
   if (!input.igHandle && !input.website) {
     throw new Error("Añade la cuenta de Instagram o la web del cliente para poder analizarla.");
+  }
+  if (isMock()) {
+    return {
+      summary: `Análisis de prueba de ${input.name} (AI_MODE=mock, sin IA).`,
+      targetAudience: "Público de ejemplo: personas de 25-45 años de la zona.",
+      competitors: "Competidor A, Competidor B",
+      toneOfVoice: "Cercano y profesional",
+      avoidTopics: "Promesas de resultados garantizados",
+      visualIdentity: "Colores de la marca, fotos reales",
+      contentPillars: [{ name: "Ejemplo", description: "Serie de ejemplo", mixPercent: 100 }],
+      costUsd: 0,
+    };
   }
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
@@ -721,7 +822,7 @@ TAREA
   ]
 }`;
 
-  const fullText = await callClaudeWithWeb(apiKey, prompt, {
+  const { text: fullText, costUsd } = await callClaudeWithWeb(apiKey, prompt, {
     maxTokens: 8000,
     searches: 4,
     label: "análisis de marca",
@@ -729,14 +830,14 @@ TAREA
 
   const match = fullText.match(/```json\s*([\s\S]*?)\s*```/) || fullText.match(/(\{[\s\S]*\})/);
   if (!match) {
-    throw new Error("Claude no devolvió el análisis en el formato esperado. Respuesta: " + fullText.slice(0, 500));
+    throw new AiCallError("Claude no devolvió el análisis en el formato esperado. Respuesta: " + fullText.slice(0, 500), costUsd);
   }
 
   let parsed: Partial<BrandAnalysis>;
   try {
     parsed = JSON.parse(match[1]);
   } catch {
-    throw new Error("No se pudo interpretar el JSON devuelto por Claude.");
+    throw new AiCallError("No se pudo interpretar el JSON devuelto por Claude.", costUsd);
   }
 
   const rawPillars: unknown = (parsed as { contentPillars?: unknown }).contentPillars;
@@ -759,5 +860,6 @@ TAREA
     avoidTopics: parsed.avoidTopics || "",
     visualIdentity: parsed.visualIdentity || "",
     contentPillars,
+    costUsd,
   };
 }

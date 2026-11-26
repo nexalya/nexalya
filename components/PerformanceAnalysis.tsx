@@ -112,7 +112,7 @@ export default function PerformanceAnalysis({ rows }: { rows: AnalysisRow[] }) {
           Análisis de los últimos {WINDOW_DAYS} días
         </h2>
         <p className="text-xs text-slate-400 mt-0.5">
-          {recent.length} publicación{recent.length === 1 ? "" : "es"} con métricas en este periodo
+          {recent.length} {recent.length === 1 ? "publicación" : "publicaciones"} con métricas en este periodo
         </p>
       </div>
 

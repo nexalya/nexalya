@@ -15,7 +15,9 @@ export async function GET(req: NextRequest) {
   const state = readState(params.get("state") ?? "");
 
   const fail = (reason: string) =>
-    state?.from === "app"
+    state?.from === "onboarding"
+      ? NextResponse.redirect(`${base}/bienvenida?cliente=${state.clientId}&paso=instagram&instagram=error&motivo=${encodeURIComponent(reason)}`)
+      : state?.from === "app"
       ? NextResponse.redirect(`${base}/clients/${state.clientId}?instagram=error&motivo=${encodeURIComponent(reason)}`)
       : NextResponse.redirect(`${base}/conectar/resultado?error=${encodeURIComponent(reason)}`);
 
@@ -42,6 +44,7 @@ export async function GET(req: NextRequest) {
       await Promise.race([syncClient(fresh).catch(() => null), new Promise((r) => setTimeout(r, 8000))]);
     }
 
+    if (state.from === "onboarding") return NextResponse.redirect(`${base}/bienvenida?cliente=${client.id}&paso=preguntas&instagram=conectado`);
     if (state.from === "app") return NextResponse.redirect(`${base}/clients/${client.id}/metrics?instagram=conectado`);
     const u = account.username ? `&u=${encodeURIComponent(account.username)}` : "";
     return NextResponse.redirect(`${base}/conectar/resultado?ok=1${u}`);

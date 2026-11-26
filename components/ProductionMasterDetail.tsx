@@ -53,8 +53,8 @@ export default function ProductionMasterDetail({ items }: { items: Item[] }) {
   );
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-4 items-start">
-      <div className="card divide-y divide-slate-100 lg:max-h-[calc(100vh-260px)] lg:overflow-y-auto">
+    <div className="grid grid-cols-1 xl:grid-cols-[320px_minmax(0,1fr)] gap-4 items-start">
+      <div className="card divide-y divide-slate-100 xl:max-h-[calc(100vh-260px)] xl:overflow-y-auto">
         {items.map((item) => {
           const formatKey = getFormatKey(item);
           const Icon = FORMAT_ICONS[formatKey] ?? PostIcon;
@@ -95,7 +95,7 @@ export default function ProductionMasterDetail({ items }: { items: Item[] }) {
         })}
       </div>
 
-      <div className="hidden lg:block card p-4">{detailContent}</div>
+      <div className="hidden xl:block card min-w-0 p-4">{detailContent}</div>
 
       <MobileDetailSheet open={mobileSheetOpen} onClose={() => setMobileSheetOpen(false)}>
         {detailContent}

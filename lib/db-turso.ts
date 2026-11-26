@@ -1,5 +1,6 @@
 import { createClient as createLibsqlClient, type Client as LibsqlClient } from "@libsql/client";
 import { randomUUID } from "node:crypto";
+import { decryptSecret, encryptSecret } from "@/lib/crypto";
 
 // Versión "archivo B" de lib/db.ts: misma capa de acceso a datos, misma
 // forma de cada función exportada, pero hablando con Turso (libSQL remoto)
@@ -223,6 +224,57 @@ async function initSchema() {
       PRIMARY KEY (userId, clientId)
     );
 
+    -- Espacios de trabajo: cada cuenta que se registra tiene el suyo, con
+    -- sus usuarios y sus clientes. Nadie ve nada de otro espacio. El de
+    -- Innovapro (isInternal = 1) agrupa los datos de antes de existir esto.
+    CREATE TABLE IF NOT EXISTS workspaces (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      kind TEXT,
+      plan TEXT NOT NULL DEFAULT 'beta',
+      aiMonthlyBudgetUsd REAL,
+      isInternal INTEGER NOT NULL DEFAULT 0,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
+
+    -- Gasto de IA por espacio de trabajo (para el límite mensual).
+    CREATE TABLE IF NOT EXISTS ai_usage (
+      id TEXT PRIMARY KEY,
+      workspaceId TEXT NOT NULL,
+      clientId TEXT,
+      kind TEXT NOT NULL,
+      costUsd REAL NOT NULL,
+      createdAt TEXT NOT NULL
+    );
+
+    -- Tareas de IA en segundo plano (planes y análisis de marca tardan
+    -- minutos y Netlify corta las peticiones normales a los 60 s): la
+    -- pantalla consulta su estado. kind: plan | analysis. input: JSON.
+    CREATE TABLE IF NOT EXISTS ai_jobs (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      workspaceId TEXT NOT NULL,
+      clientId TEXT REFERENCES clients(id) ON DELETE CASCADE,
+      userId TEXT,
+      input TEXT,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      periodDays INTEGER,
+      startDate TEXT,
+      error TEXT,
+      result TEXT,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
+
+    -- Intentos de inicio de sesión, para frenar ataques de fuerza bruta.
+    CREATE TABLE IF NOT EXISTS login_attempts (
+      id TEXT PRIMARY KEY,
+      attemptKey TEXT NOT NULL,
+      success INTEGER NOT NULL,
+      createdAt TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS client_shares (
       id TEXT PRIMARY KEY,
       clientId TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
@@ -286,7 +338,47 @@ async function initSchema() {
   await ensureColumn("content_items", "approvalNote TEXT");
   await ensureColumn("content_items", "approvedAt TEXT");
   await ensureColumn("content_items", "figmaUrl TEXT");
+
+  // ---- Espacios de trabajo y onboarding ----
+  await ensureColumn("users", "workspaceId TEXT");
+  await ensureColumn("users", "workspaceRole TEXT");
+  await ensureColumn("clients", "workspaceId TEXT");
+  // Respuestas del onboarding que más afinan el plan: capacidad real de
+  // producción y medios disponibles (un plan con 4 reels a la semana no
+  // sirve a quien no graba vídeo).
+  await ensureColumn("clients", "city TEXT");
+  await ensureColumn("clients", "goal TEXT");
+  await ensureColumn("clients", "weeklyCapacity TEXT");
+  await ensureColumn("clients", "canRecordVideo INTEGER");
+  await ensureColumn("clients", "onCamera TEXT");
+  await ensureColumn("clients", "hasOwnPhotos INTEGER");
+
+  // Migración: todo lo que no tiene espacio de trabajo pasa al interno de
+  // Innovapro. Al principio son los datos de antes de existir esto; después
+  // solo puede ser algo creado por la versión anterior de la app (que solo
+  // usa el equipo de Innovapro) o por un script interno, porque el código
+  // nuevo siempre asigna espacio. Por eso se repite en cada arranque:
+  // nunca queda un cliente o usuario huérfano. Las cuentas antiguas pasan
+  // como responsables (antes cualquiera podía gestionar usuarios).
+  const ts = new Date().toISOString();
+  await c.execute({
+    sql: `INSERT OR IGNORE INTO workspaces (id, name, kind, plan, aiMonthlyBudgetUsd, isInternal, createdAt, updatedAt)
+          VALUES (?, 'Innovapro', 'agency', 'internal', NULL, 1, ?, ?)`,
+    args: [INTERNAL_WORKSPACE_ID, ts, ts],
+  });
+  // El rol se decide dentro de la propia sentencia (no según quién creó el
+  // espacio): si dos arranques a la vez hacen esto, el equipo sigue siendo
+  // responsable. Solo pasa a "member" quien llega cuando ya hay dueño.
+  await c.execute({
+    sql: `UPDATE users SET workspaceId = ?1, workspaceRole = COALESCE(workspaceRole,
+            CASE WHEN EXISTS (SELECT 1 FROM users u WHERE u.workspaceId = ?1 AND u.workspaceRole = 'owner') THEN 'member' ELSE 'owner' END)
+          WHERE workspaceId IS NULL`,
+    args: [INTERNAL_WORKSPACE_ID],
+  });
+  await c.execute({ sql: `UPDATE clients SET workspaceId = ? WHERE workspaceId IS NULL`, args: [INTERNAL_WORKSPACE_ID] });
 }
+
+export const INTERNAL_WORKSPACE_ID = "ws_innovapro";
 
 // ---------- Tipos (idénticos a lib/db.ts) ----------
 
@@ -314,6 +406,13 @@ export interface Client {
   lastSyncError: string | null;
   tokenRefreshedAt: string | null;
   igProfilePictureUrl: string | null;
+  workspaceId: string | null;
+  city: string | null;
+  goal: string | null;
+  weeklyCapacity: string | null;
+  canRecordVideo: number | null;
+  onCamera: string | null;
+  hasOwnPhotos: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -419,6 +518,19 @@ export interface User {
   name: string;
   email: string;
   passwordHash: string;
+  workspaceId: string | null;
+  workspaceRole: string | null; // owner | member
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  kind: string | null; // brand | agency | community
+  plan: string;
+  aiMonthlyBudgetUsd: number | null; // NULL = sin límite de Nexalya
+  isInternal: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -438,7 +550,16 @@ function now() {
 
 // ---------- Clients ----------
 
-const ACCESSIBLE_CLIENTS_SQL = `(c.ownerId IS NULL OR c.ownerId = ? OR c.id IN (SELECT clientId FROM client_shares WHERE userId = ?))`;
+// Un usuario ve los clientes de SU espacio de trabajo que son de todo el
+// equipo (ownerId NULL), suyos o compartidos con él. Usa 3 veces el userId.
+const ACCESSIBLE_CLIENTS_SQL = `(c.workspaceId = (SELECT u.workspaceId FROM users u WHERE u.id = ?) AND (c.ownerId IS NULL OR c.ownerId = ? OR c.id IN (SELECT clientId FROM client_shares WHERE userId = ?)))`;
+
+// Los tokens de Instagram se guardan cifrados (lib/crypto.ts) y se
+// descifran al leer, así que el resto de la app los ve como siempre.
+function hydrateClient<T extends { accessToken: string | null } | undefined>(row: T): T {
+  if (!row) return row;
+  return { ...row, accessToken: decryptSecret(row.accessToken) };
+}
 // Clientes que el usuario NO ha ocultado de su vista (ver client_hidden).
 const NOT_HIDDEN_SQL = `c.id NOT IN (SELECT clientId FROM client_hidden WHERE userId = ?)`;
 
@@ -449,13 +570,14 @@ export async function listClients(
   opts?: { includeHidden?: boolean }
 ): Promise<(Client & { contentCount: number; hidden: number })[]> {
   await ensureInit();
-  return all<Client & { contentCount: number; hidden: number }>(
+  const rows = await all<Client & { contentCount: number; hidden: number }>(
     `SELECT c.*, (SELECT COUNT(*) FROM content_items ci WHERE ci.clientId = c.id) as contentCount,
        (SELECT COUNT(*) FROM client_hidden h WHERE h.clientId = c.id AND h.userId = ?) as hidden
      FROM clients c WHERE ${ACCESSIBLE_CLIENTS_SQL} ${opts?.includeHidden ? "" : `AND ${NOT_HIDDEN_SQL}`}
      ORDER BY c.createdAt DESC`,
-    opts?.includeHidden ? [userId, userId, userId] : [userId, userId, userId, userId]
+    opts?.includeHidden ? [userId, userId, userId, userId] : [userId, userId, userId, userId, userId]
   );
+  return rows.map(hydrateClient);
 }
 
 export async function setClientHidden(clientId: string, userId: string, hidden: boolean) {
@@ -474,13 +596,16 @@ export async function isClientHidden(clientId: string, userId: string): Promise<
 
 export async function getClient(id: string): Promise<Client | undefined> {
   await ensureInit();
-  return get<Client>(`SELECT * FROM clients WHERE id = ?`, [id]);
+  return hydrateClient(await get<Client>(`SELECT * FROM clients WHERE id = ?`, [id]));
 }
 
 export async function userCanAccessClient(clientId: string, userId: string): Promise<boolean> {
   await ensureInit();
   const client = await getClient(clientId);
   if (!client) return false;
+  const user = await get<{ workspaceId: string | null }>(`SELECT workspaceId FROM users WHERE id = ?`, [userId]);
+  // Nunca se cruza de un espacio de trabajo a otro.
+  if (!user?.workspaceId || client.workspaceId !== user.workspaceId) return false;
   if (client.ownerId === null || client.ownerId === userId) return true;
   const row = await get(`SELECT 1 FROM client_shares WHERE clientId = ? AND userId = ?`, [clientId, userId]);
   return !!row;
@@ -503,13 +628,14 @@ export async function createClient(data: {
   visualIdentity?: string | null;
   contentPillars?: string | null;
   igUserId?: string | null;
+  workspaceId: string;
 }): Promise<Client> {
   await ensureInit();
   const id = randomUUID();
   const ts = now();
   await run(
-    `INSERT INTO clients (id, name, sector, igHandle, fbPageId, accessToken, notes, planPeriodDays, brandBrief, lastPlanGeneratedAt, ownerId, website, targetAudience, competitors, avoidTopics, toneOfVoice, visualIdentity, contentPillars, igUserId, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO clients (id, name, sector, igHandle, fbPageId, accessToken, notes, planPeriodDays, brandBrief, lastPlanGeneratedAt, ownerId, website, targetAudience, competitors, avoidTopics, toneOfVoice, visualIdentity, contentPillars, igUserId, workspaceId, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       data.name,
@@ -528,6 +654,7 @@ export async function createClient(data: {
       data.visualIdentity ?? null,
       data.contentPillars ?? null,
       data.igUserId ?? null,
+      data.workspaceId,
       ts,
       ts,
     ]
@@ -542,19 +669,20 @@ export async function updateClient(
   await ensureInit();
   const current = await getClient(id);
   if (!current) throw new Error("Cliente no encontrado.");
-  const merged = { ...current, ...data, updatedAt: now() };
+  const merged = { ...current, ...data, workspaceId: current.workspaceId, updatedAt: now() };
   await run(
     `UPDATE clients SET name = ?, sector = ?, igHandle = ?, fbPageId = ?, accessToken = ?, notes = ?,
       planPeriodDays = ?, brandBrief = ?, lastPlanGeneratedAt = ?, ownerId = ?, website = ?,
       targetAudience = ?, competitors = ?, avoidTopics = ?, toneOfVoice = ?, visualIdentity = ?,
-      contentPillars = ?, igUserId = ?, updatedAt = ?
+      contentPillars = ?, igUserId = ?, city = ?, goal = ?, weeklyCapacity = ?, canRecordVideo = ?,
+      onCamera = ?, hasOwnPhotos = ?, updatedAt = ?
      WHERE id = ?`,
     [
       merged.name,
       merged.sector,
       merged.igHandle,
       merged.fbPageId,
-      merged.accessToken,
+      encryptSecret(merged.accessToken),
       merged.notes,
       merged.planPeriodDays,
       merged.brandBrief,
@@ -568,6 +696,12 @@ export async function updateClient(
       merged.visualIdentity,
       merged.contentPillars,
       merged.igUserId,
+      merged.city ?? null,
+      merged.goal ?? null,
+      merged.weeklyCapacity ?? null,
+      merged.canRecordVideo ?? null,
+      merged.onCamera ?? null,
+      merged.hasOwnPhotos ?? null,
       merged.updatedAt,
       id,
     ]
@@ -625,6 +759,9 @@ export async function listContentItems(filter?: {
                       c.contentPillars as c_contentPillars, c.igUserId as c_igUserId,
                       c.lastSyncAt as c_lastSyncAt, c.lastSyncError as c_lastSyncError,
                       c.tokenRefreshedAt as c_tokenRefreshedAt, c.igProfilePictureUrl as c_igProfilePictureUrl,
+                      c.workspaceId as c_workspaceId, c.city as c_city, c.goal as c_goal,
+                      c.weeklyCapacity as c_weeklyCapacity, c.canRecordVideo as c_canRecordVideo,
+                      c.onCamera as c_onCamera, c.hasOwnPhotos as c_hasOwnPhotos,
                       c.createdAt as c_createdAt, c.updatedAt as c_updatedAt
                FROM content_items ci JOIN clients c ON c.id = ci.clientId WHERE 1=1`;
   const params: SqlArg[] = [];
@@ -641,7 +778,7 @@ export async function listContentItems(filter?: {
   }
   if (filter?.userId) {
     query += ` AND ${ACCESSIBLE_CLIENTS_SQL} AND ${NOT_HIDDEN_SQL}`;
-    params.push(filter.userId, filter.userId, filter.userId);
+    params.push(filter.userId, filter.userId, filter.userId, filter.userId);
   }
   query += ` ORDER BY ci.scheduledAt ASC`;
 
@@ -689,7 +826,7 @@ export async function listContentItems(filter?: {
       sector: r.c_sector as string | null,
       igHandle: r.c_igHandle as string | null,
       fbPageId: r.c_fbPageId as string | null,
-      accessToken: r.c_accessToken as string | null,
+      accessToken: decryptSecret(r.c_accessToken as string | null),
       notes: r.c_notes as string | null,
       planPeriodDays: r.c_planPeriodDays as number,
       brandBrief: r.c_brandBrief as string | null,
@@ -707,6 +844,13 @@ export async function listContentItems(filter?: {
       lastSyncError: r.c_lastSyncError as string | null,
       tokenRefreshedAt: r.c_tokenRefreshedAt as string | null,
       igProfilePictureUrl: r.c_igProfilePictureUrl as string | null,
+      workspaceId: r.c_workspaceId as string | null,
+      city: r.c_city as string | null,
+      goal: r.c_goal as string | null,
+      weeklyCapacity: r.c_weeklyCapacity as string | null,
+      canRecordVideo: r.c_canRecordVideo as number | null,
+      onCamera: r.c_onCamera as string | null,
+      hasOwnPhotos: r.c_hasOwnPhotos as number | null,
       createdAt: r.c_createdAt as string,
       updatedAt: r.c_updatedAt as string,
     },
@@ -830,7 +974,7 @@ export async function countClients(userId: string): Promise<number> {
   await ensureInit();
   const row = await get<{ n: number }>(
     `SELECT COUNT(*) as n FROM clients c WHERE ${ACCESSIBLE_CLIENTS_SQL} AND ${NOT_HIDDEN_SQL}`,
-    [userId, userId, userId]
+    [userId, userId, userId, userId]
   );
   return row?.n ?? 0;
 }
@@ -842,7 +986,7 @@ export async function countContentByStatus(userId: string): Promise<Record<strin
      JOIN clients c ON c.id = ci.clientId
      WHERE ${ACCESSIBLE_CLIENTS_SQL} AND ${NOT_HIDDEN_SQL}
      GROUP BY ci.status`,
-    [userId, userId, userId]
+    [userId, userId, userId, userId]
   );
   const result: Record<string, number> = {};
   for (const r of rows) result[r.status] = r.n;
@@ -1038,18 +1182,20 @@ function toPublicUser(u: User): PublicUser {
   return rest;
 }
 
-export async function createUser(data: { name: string; email: string; passwordHash: string }): Promise<PublicUser> {
+export async function createUser(data: {
+  name: string;
+  email: string;
+  passwordHash: string;
+  workspaceId: string;
+  workspaceRole: "owner" | "member";
+}): Promise<PublicUser> {
   await ensureInit();
   const id = randomUUID();
   const ts = now();
-  await run(`INSERT INTO users (id, name, email, passwordHash, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`, [
-    id,
-    data.name,
-    data.email.trim().toLowerCase(),
-    data.passwordHash,
-    ts,
-    ts,
-  ]);
+  await run(
+    `INSERT INTO users (id, name, email, passwordHash, workspaceId, workspaceRole, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, data.name, data.email.trim().toLowerCase(), data.passwordHash, data.workspaceId, data.workspaceRole, ts, ts]
+  );
   return toPublicUser((await get<User>(`SELECT * FROM users WHERE id = ?`, [id]))!);
 }
 
@@ -1064,15 +1210,19 @@ export async function getUserById(id: string): Promise<PublicUser | undefined> {
   return u ? toPublicUser(u) : undefined;
 }
 
-export async function listUsers(): Promise<PublicUser[]> {
+// Solo los usuarios del mismo espacio de trabajo.
+export async function listUsers(workspaceId: string | null): Promise<PublicUser[]> {
   await ensureInit();
-  const rows = await all<User>(`SELECT * FROM users ORDER BY createdAt ASC`);
+  if (!workspaceId) return [];
+  const rows = await all<User>(`SELECT * FROM users WHERE workspaceId = ? ORDER BY createdAt ASC`, [workspaceId]);
   return rows.map(toPublicUser);
 }
 
-export async function countUsers(): Promise<number> {
+export async function countUsers(workspaceId?: string | null): Promise<number> {
   await ensureInit();
-  const row = await get<{ n: number }>(`SELECT COUNT(*) as n FROM users`);
+  const row = workspaceId
+    ? await get<{ n: number }>(`SELECT COUNT(*) as n FROM users WHERE workspaceId = ?`, [workspaceId])
+    : await get<{ n: number }>(`SELECT COUNT(*) as n FROM users`);
   return row?.n ?? 0;
 }
 
@@ -1263,7 +1413,7 @@ export async function setClientSyncState(
   for (const [key, value] of Object.entries(data)) {
     if (value === undefined) continue;
     sets.push(`${key} = ?`);
-    args.push(value);
+    args.push(key === "accessToken" ? encryptSecret(value as string) : value);
   }
   if (sets.length === 0) return;
   await run(`UPDATE clients SET ${sets.join(", ")} WHERE id = ?`, [...args, id]);
@@ -1287,9 +1437,10 @@ export async function upsertFollowerSnapshotForDate(clientId: string, date: stri
 
 export async function listConnectedClients(): Promise<Client[]> {
   await ensureInit();
-  return all<Client>(
+  const rows = await all<Client>(
     `SELECT * FROM clients WHERE accessToken IS NOT NULL AND accessToken != '' AND igUserId IS NOT NULL AND igUserId != ''`
   );
+  return rows.map(hydrateClient);
 }
 
 // ---------- Planificador: cola de publicación automática ----------
@@ -1344,6 +1495,189 @@ export async function listClientsBasic(): Promise<
   return all(
     `SELECT id, name, igHandle,
             (accessToken IS NOT NULL AND accessToken != '' AND igUserId IS NOT NULL AND igUserId != '') AS connected
-       FROM clients ORDER BY name`
+       FROM clients WHERE workspaceId = ? ORDER BY name`,
+    [INTERNAL_WORKSPACE_ID]
   );
+}
+
+// ---------- Espacios de trabajo ----------
+
+export async function createWorkspace(data: {
+  name: string;
+  kind?: string | null;
+  aiMonthlyBudgetUsd?: number | null;
+}): Promise<Workspace> {
+  await ensureInit();
+  const id = `ws_${randomUUID()}`;
+  const ts = now();
+  await run(
+    `INSERT INTO workspaces (id, name, kind, plan, aiMonthlyBudgetUsd, isInternal, createdAt, updatedAt)
+     VALUES (?, ?, ?, 'beta', ?, 0, ?, ?)`,
+    [id, data.name, data.kind ?? null, data.aiMonthlyBudgetUsd ?? null, ts, ts]
+  );
+  return (await getWorkspace(id))!;
+}
+
+export async function getWorkspace(id: string | null | undefined): Promise<Workspace | undefined> {
+  await ensureInit();
+  if (!id) return undefined;
+  return get<Workspace>(`SELECT * FROM workspaces WHERE id = ?`, [id]);
+}
+
+export async function updateWorkspaceName(id: string, name: string) {
+  await ensureInit();
+  await run(`UPDATE workspaces SET name = ?, updatedAt = ? WHERE id = ?`, [name, now(), id]);
+}
+
+export async function deleteWorkspace(id: string) {
+  await ensureInit();
+  if (id === INTERNAL_WORKSPACE_ID) throw new Error("No se puede borrar el espacio interno.");
+  await run(`DELETE FROM clients WHERE workspaceId = ?`, [id]);
+  await run(`DELETE FROM users WHERE workspaceId = ?`, [id]);
+  await run(`DELETE FROM ai_usage WHERE workspaceId = ?`, [id]);
+  await run(`DELETE FROM workspaces WHERE id = ?`, [id]);
+}
+
+// ---------- Gasto de IA ----------
+
+export async function recordAiUsage(data: { workspaceId: string; clientId?: string | null; kind: string; costUsd: number }) {
+  await ensureInit();
+  await run(`INSERT INTO ai_usage (id, workspaceId, clientId, kind, costUsd, createdAt) VALUES (?, ?, ?, ?, ?, ?)`, [
+    randomUUID(),
+    data.workspaceId,
+    data.clientId ?? null,
+    data.kind,
+    data.costUsd,
+    now(),
+  ]);
+}
+
+/** Lo gastado en IA este mes natural (UTC) por un espacio de trabajo, en dólares. */
+export async function getMonthlyAiSpend(workspaceId: string): Promise<number> {
+  await ensureInit();
+  const d = new Date();
+  const monthStart = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString();
+  const row = await get<{ total: number | null }>(
+    `SELECT SUM(costUsd) as total FROM ai_usage WHERE workspaceId = ? AND createdAt >= ?`,
+    [workspaceId, monthStart]
+  );
+  return row?.total ?? 0;
+}
+
+// ---------- Tareas de IA en segundo plano ----------
+
+export interface AiJob {
+  id: string;
+  kind: string; // plan | analysis
+  workspaceId: string;
+  clientId: string | null;
+  userId: string | null;
+  input: string | null;
+  status: string; // PENDING | RUNNING | DONE | FAILED
+  periodDays: number | null;
+  startDate: string | null;
+  error: string | null;
+  result: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function createAiJob(data: {
+  kind: "plan" | "analysis";
+  workspaceId: string;
+  clientId: string | null;
+  userId: string | null;
+  input?: unknown;
+  periodDays?: number | null;
+  startDate?: string | null;
+}): Promise<AiJob> {
+  await ensureInit();
+  const id = randomUUID();
+  const ts = now();
+  await run(
+    `INSERT INTO ai_jobs (id, kind, workspaceId, clientId, userId, input, status, periodDays, startDate, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`,
+    [
+      id,
+      data.kind,
+      data.workspaceId,
+      data.clientId,
+      data.userId,
+      data.input === undefined ? null : JSON.stringify(data.input),
+      data.periodDays ?? null,
+      data.startDate ?? null,
+      ts,
+      ts,
+    ]
+  );
+  return (await getAiJob(id))!;
+}
+
+export async function getAiJob(id: string): Promise<AiJob | undefined> {
+  await ensureInit();
+  return get<AiJob>(`SELECT * FROM ai_jobs WHERE id = ?`, [id]);
+}
+
+export async function getActivePlanJob(clientId: string): Promise<AiJob | undefined> {
+  await ensureInit();
+  // Una generación que lleva más de 20 min "en marcha" se da por muerta.
+  const cutoff = new Date(Date.now() - 20 * 60000).toISOString();
+  return get<AiJob>(
+    `SELECT * FROM ai_jobs WHERE kind = 'plan' AND clientId = ? AND status IN ('PENDING','RUNNING') AND updatedAt > ? ORDER BY createdAt DESC LIMIT 1`,
+    [clientId, cutoff]
+  );
+}
+
+/** Tareas de IA en marcha de un espacio de trabajo (las de más de 20 min se dan por muertas). */
+export async function countActiveAiJobs(workspaceId: string): Promise<number> {
+  await ensureInit();
+  const cutoff = new Date(Date.now() - 20 * 60000).toISOString();
+  const row = await get<{ n: number }>(
+    `SELECT COUNT(*) as n FROM ai_jobs WHERE workspaceId = ? AND status IN ('PENDING','RUNNING') AND updatedAt > ?`,
+    [workspaceId, cutoff]
+  );
+  return row?.n ?? 0;
+}
+
+/** Marca la tarea como en marcha solo si seguía pendiente (evita ejecutarla dos veces). */
+export async function claimAiJob(id: string): Promise<boolean> {
+  await ensureInit();
+  const r = await run(`UPDATE ai_jobs SET status = 'RUNNING', updatedAt = ? WHERE id = ? AND status = 'PENDING'`, [
+    now(),
+    id,
+  ]);
+  return r.rowsAffected > 0;
+}
+
+export async function finishAiJob(id: string, data: { status: "DONE" | "FAILED"; error?: string | null; result?: string | null }) {
+  await ensureInit();
+  await run(`UPDATE ai_jobs SET status = ?, error = ?, result = ?, updatedAt = ? WHERE id = ?`, [
+    data.status,
+    data.error ?? null,
+    data.result ?? null,
+    now(),
+    id,
+  ]);
+}
+
+// ---------- Intentos de inicio de sesión ----------
+
+export async function recordLoginAttempt(attemptKey: string, success: boolean) {
+  await ensureInit();
+  await run(`INSERT INTO login_attempts (id, attemptKey, success, createdAt) VALUES (?, ?, ?, ?)`, [
+    randomUUID(),
+    attemptKey,
+    success ? 1 : 0,
+    now(),
+  ]);
+}
+
+export async function countRecentFailedLogins(attemptKey: string, minutes: number): Promise<number> {
+  await ensureInit();
+  const since = new Date(Date.now() - minutes * 60000).toISOString();
+  const row = await get<{ n: number }>(
+    `SELECT COUNT(*) as n FROM login_attempts WHERE attemptKey = ? AND success = 0 AND createdAt > ?`,
+    [attemptKey, since]
+  );
+  return row?.n ?? 0;
 }

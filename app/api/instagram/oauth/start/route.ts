@@ -32,5 +32,7 @@ export async function GET(req: NextRequest) {
   if (!clientId || !(await userCanAccessClient(clientId, user.id))) {
     return NextResponse.json({ error: "No tienes acceso a este cliente." }, { status: 403 });
   }
-  return NextResponse.redirect(buildAuthorizeUrl(clientId, "app", origin));
+  // ?next=bienvenida: vuelve al onboarding al terminar.
+  const from = req.nextUrl.searchParams.get("next") === "bienvenida" ? "onboarding" : "app";
+  return NextResponse.redirect(buildAuthorizeUrl(clientId, from, origin));
 }

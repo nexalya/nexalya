@@ -47,7 +47,7 @@ export default function LoginForm() {
           autoFocus
           value={form.email}
           onChange={(e) => setForm({ ...form, email: e.target.value })}
-          className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+          className="tap w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
         />
       </div>
       <div>
@@ -57,13 +57,13 @@ export default function LoginForm() {
           required
           value={form.password}
           onChange={(e) => setForm({ ...form, password: e.target.value })}
-          className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+          className="tap w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
         />
       </div>
       <button
         type="submit"
         disabled={loading}
-        className="w-full rounded-md bg-brand-600 text-white text-sm font-medium py-2 hover:bg-brand-700 disabled:opacity-60"
+        className="tap w-full rounded-md bg-brand-600 text-white text-sm font-medium py-2 hover:bg-brand-700 disabled:opacity-60"
       >
         {loading ? "Entrando…" : "Entrar"}
       </button>

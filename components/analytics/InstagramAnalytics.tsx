@@ -6,6 +6,8 @@ import WhatWorks from "@/components/analytics/WhatWorks";
 import { TrendChart, HBarList } from "@/components/analytics/Charts";
 import { PostsTable, StoriesTable, SyncStatusBar, type CalendarOption } from "@/components/InstagramResults";
 import FollowerSnapshotForm from "@/components/FollowerSnapshotForm";
+import ReportLinkButton from "@/components/dashboard/ReportLinkButton";
+import { reportLinksEnabled } from "@/lib/report-link";
 
 // Pestaña Métricas de un cliente con Instagram conectado: analítica
 // completa al estilo Metricool (resumen, interacciones, seguidores,
@@ -22,7 +24,7 @@ function Section({ title, subtitle, children }: { title: string; subtitle?: stri
     <section className="space-y-3">
       <div>
         <h2 className="text-lg font-medium">{title}</h2>
-        {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+        {subtitle && <p className="text-xs text-ink-3 mt-0.5">{subtitle}</p>}
       </div>
       {children}
     </section>
@@ -48,25 +50,28 @@ export default function InstagramAnalytics({
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-1 p-1 rounded-lg bg-slate-100" role="tablist" aria-label="Periodo">
+        <div className="flex gap-1 p-1 rounded-lg bg-canvas" role="tablist" aria-label="Periodo">
           {PERIODS.map((d) => (
             <Link
               key={d}
               href={`/clients/${client.id}/metrics?d=${d}`}
               scroll={false}
-              className={`text-sm px-3 py-1.5 rounded-md transition-colors ${
-                d === periodDays ? "bg-white shadow-sm text-slate-900 font-medium" : "text-slate-500 hover:text-slate-700"
+              className={`tap inline-flex items-center text-sm px-3 py-1.5 rounded-md transition-colors ${
+                d === periodDays ? "bg-white shadow-sm text-ink font-medium" : "text-ink-3 hover:text-ink"
               }`}
             >
               {d} días
             </Link>
           ))}
         </div>
-        <SyncStatusBar clientId={client.id} lastSyncAt={client.lastSyncAt} lastSyncError={client.lastSyncError} />
+        <div className="flex flex-wrap items-center gap-3">
+          <SyncStatusBar clientId={client.id} lastSyncAt={client.lastSyncAt} lastSyncError={client.lastSyncError} />
+          {reportLinksEnabled() && <ReportLinkButton clientId={client.id} />}
+        </div>
       </div>
 
       {media.length === 0 ? (
-        <div className="card p-8 text-center text-sm text-slate-500">
+        <div className="card p-8 text-center text-sm text-ink-3">
           Todavía no se ha importado nada de Instagram. Pulsa &quot;Sincronizar ahora&quot; para traer los últimos 90 días.
         </div>
       ) : (
@@ -111,8 +116,8 @@ export default function InstagramAnalytics({
                 ["Guardados + compartidos por publicación", n(s.savesSharesPerPost, 2)],
               ].map(([label, value]) => (
                 <div key={label}>
-                  <div className="text-lg font-semibold text-slate-800 tabular-nums">{value}</div>
-                  <div className="text-xs text-slate-500">{label}</div>
+                  <div className="text-lg font-semibold text-ink tabular-nums">{value}</div>
+                  <div className="text-xs text-ink-3">{label}</div>
                 </div>
               ))}
             </div>
@@ -137,7 +142,7 @@ export default function InstagramAnalytics({
               />
             </div>
             <details className="card p-4">
-              <summary className="text-xs text-slate-500 cursor-pointer">Añadir o corregir un registro a mano</summary>
+              <summary className="text-xs text-ink-3 cursor-pointer">Añadir o corregir un registro a mano</summary>
               <div className="mt-3">
                 <FollowerSnapshotForm clientId={client.id} canSync />
               </div>
@@ -185,7 +190,7 @@ export default function InstagramAnalytics({
             <Section title="Hashtags" subtitle="Ordenados por alcance medio de las publicaciones que los usan.">
               <div className="card overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead className="bg-slate-50 text-left text-xs text-slate-500">
+                  <thead className="bg-canvas/60 text-left text-xs text-ink-3">
                     <tr>
                       <th className="p-2 pl-3 font-medium">Hashtag</th>
                       <th className="p-2 font-medium text-right">Publicaciones</th>
@@ -197,7 +202,7 @@ export default function InstagramAnalytics({
                   <tbody className="divide-y divide-slate-100">
                     {a.hashtags.slice(0, 15).map((h) => (
                       <tr key={h.tag}>
-                        <td className="p-2 pl-3 text-slate-800">{h.tag}</td>
+                        <td className="p-2 pl-3 text-ink">{h.tag}</td>
                         <td className="p-2 text-right tabular-nums">{h.posts}</td>
                         <td className="p-2 text-right tabular-nums">{n(h.avgReach)}</td>
                         <td className="p-2 text-right tabular-nums">{n(h.avgViews)}</td>

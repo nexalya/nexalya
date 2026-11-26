@@ -7,18 +7,22 @@ export const dynamic = "force-dynamic";
 
 export default async function UsersPage() {
   const currentUser = await requireUser();
-  const users = await listUsers();
+  const users = await listUsers(currentUser.workspaceId);
 
   return (
     <div className="space-y-8 max-w-2xl">
       <div>
         <h1 className="text-2xl font-semibold">Usuarios</h1>
         <p className="text-slate-500 text-sm mt-1">
-          Cuentas del equipo con acceso a Nexalya.
+          Personas de tu equipo con acceso a esta cuenta de Nexalya.
         </p>
       </div>
 
-      <UsersManager initialUsers={users} currentUserId={currentUser.id} />
+      <UsersManager
+        initialUsers={users}
+        currentUserId={currentUser.id}
+        canManage={currentUser.workspaceRole === "owner"}
+      />
 
       <div>
         <h2 className="text-lg font-medium mb-3">Mi contraseña</h2>

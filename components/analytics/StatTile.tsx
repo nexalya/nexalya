@@ -1,3 +1,5 @@
+import { IconArrowDown, IconArrowUp } from "@/components/ui/icons";
+
 // Cifra principal de la analítica, con comparación opcional frente al
 // periodo anterior (mismo número de días justo antes). La subida/bajada
 // lleva siempre flecha y texto, nunca solo el color.
@@ -20,7 +22,7 @@ export default function StatTile({
     const change = (current - previous) / Math.abs(previous);
     if (Math.abs(change) >= 0.01) {
       delta = {
-        text: `${(Math.abs(change) * 100).toLocaleString("es-ES", { maximumFractionDigits: 0 })}%`,
+        text: `${(Math.abs(change) * 100).toLocaleString("es-ES", { maximumFractionDigits: 0 })}\u00a0%`,
         up: change > 0,
       };
     }
@@ -28,15 +30,15 @@ export default function StatTile({
 
   return (
     <div className="card p-4" title={hint}>
-      <div className="text-xs text-slate-500">{label}</div>
-      <div className="text-2xl font-semibold text-slate-900 mt-1 tabular-nums">{value}</div>
+      <div className="text-xs text-ink-3">{label}</div>
+      <div className="text-2xl font-semibold text-ink mt-1 tabular-nums">{value}</div>
       {delta ? (
-        <div className={`text-xs mt-1 ${delta.up ? "text-emerald-700" : "text-red-700"}`}>
-          <span aria-hidden>{delta.up ? "▲" : "▼"}</span> {delta.up ? "Sube" : "Baja"} {delta.text}{" "}
-          <span className="text-slate-400">vs periodo anterior</span>
+        <div className={`mt-1 inline-flex flex-wrap items-center gap-x-1 text-xs ${delta.up ? "text-emerald-700" : "text-red-700"}`}>
+          {delta.up ? <IconArrowUp size={13} /> : <IconArrowDown size={13} />} {delta.up ? "Sube" : "Baja"} {delta.text}{" "}
+          <span className="text-ink-3">vs periodo anterior</span>
         </div>
       ) : hint ? (
-        <div className="text-xs mt-1 text-slate-400">{hint}</div>
+        <div className="text-xs mt-1 text-ink-3">{hint}</div>
       ) : null}
     </div>
   );

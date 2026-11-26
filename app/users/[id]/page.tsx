@@ -29,10 +29,11 @@ function formatDateTime(iso: string): string {
 // permitan actuar "como ella" — cualquier acción real se sigue haciendo
 // siempre desde la propia cuenta de quien mira esto.
 export default async function UserPanelPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireUser();
+  const currentUser = await requireUser();
   const { id } = await params;
   const targetUser = await getUserById(id);
-  if (!targetUser) notFound();
+  // Solo se puede ver el panel de alguien del mismo espacio de trabajo.
+  if (!targetUser || targetUser.workspaceId !== currentUser.workspaceId) notFound();
 
   const clientsCount = await countClients(targetUser.id);
   const counts = await countContentByStatus(targetUser.id);

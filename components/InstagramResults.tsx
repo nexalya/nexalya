@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { IgMediaWithItem } from "@/lib/db-turso";
 import { FORMAT_ICONS, FORMAT_LABELS, PostIcon, dayLabel, timeLabel, igFormatKey, igTitle } from "@/components/ContentFormatIcons";
 import type { ScoredPost, StoryRow, Verdict } from "@/lib/analytics";
@@ -135,17 +135,24 @@ export function VerdictBadge({ verdict }: { verdict: Verdict }) {
 
 export function Thumb({ url, formatKey, size = 40 }: { url: string | null; formatKey: string; size?: number }) {
   const [broken, setBroken] = useState(false);
+  // Si la imagen ya había fallado antes de que React se enganchara (pasa con
+  // las miniaturas caducadas de Instagram), onError no llega a dispararse.
+  const imgRef = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth === 0) setBroken(true);
+  }, [url]);
   const Icon = FORMAT_ICONS[formatKey] ?? PostIcon;
   if (!url || broken) {
     return (
-      <span className="flex items-center justify-center rounded-md bg-slate-100 text-slate-400 flex-shrink-0" style={{ width: size, height: size }}>
+      <span className="flex items-center justify-center rounded-md bg-canvas text-ink-3 flex-shrink-0" style={{ width: size, height: size }}>
         <Icon />
       </span>
     );
   }
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={url} alt="" onError={() => setBroken(true)} className="rounded-md object-cover flex-shrink-0 bg-slate-100" style={{ width: size, height: size }} />
+    <img ref={imgRef} src={url} alt="" onError={() => setBroken(true)} className="rounded-md object-cover flex-shrink-0 bg-slate-100" style={{ width: size, height: size }} />
   );
 }
 
@@ -238,7 +245,7 @@ export function PostsTable({
             <button
               key={f.key}
               onClick={() => setFilter(f.key)}
-              className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
+              className={`tap text-xs px-3 py-1.5 rounded-full border transition-colors ${
                 filter === f.key ? "bg-brand-600 border-brand-600 text-white" : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
               }`}
             >
@@ -350,7 +357,7 @@ export function StoriesTable({ rows, media, calendarOptions }: { rows: StoryRow[
         </table>
       </div>
       {rows.length > 10 && (
-        <button onClick={() => setShowAll(!showAll)} className="w-full text-xs text-brand-600 py-2 border-t border-slate-100 hover:bg-slate-50">
+        <button onClick={() => setShowAll(!showAll)} className="tap w-full text-xs text-brand-600 py-2 border-t border-slate-100 hover:bg-slate-50">
           {showAll ? "Ver menos" : `Ver las ${rows.length} historias`}
         </button>
       )}

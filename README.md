@@ -219,3 +219,43 @@ Mientras la app de Meta esté en modo desarrollo solo pueden conectarse las
 cuentas añadidas como tester. Para que cualquier cuenta profesional pueda
 hacerlo: verificación de la empresa + revisión de la app con los permisos
 `instagram_business_basic` e `instagram_business_manage_insights`.
+
+## Cuentas de Nexalya (espacios de trabajo, registro y onboarding)
+
+Cada cuenta que se registra tiene su **espacio de trabajo** propio, con sus
+usuarios y sus clientes; nadie ve nada de otro espacio. Todo lo anterior
+(equipo y clientes de Innovapro) está en el espacio interno `ws_innovapro`,
+sin límite de IA. El responsable de cada cuenta (rol `owner`) es el único que
+puede añadir o quitar personas de su equipo.
+
+- **Registro** en `/registro`. Cerrado por defecto:
+  - `SIGNUP_CODE=<código>` → beta: hace falta ese código para registrarse.
+  - `SIGNUP_OPEN=true` (sin `SIGNUP_CODE`) → abierto a cualquiera.
+- **Onboarding** en `/bienvenida`: marca → Instagram → preguntas (objetivo,
+  público, competencia, tono, límites, capacidad semanal, vídeo, fotos) →
+  primer plan de 14 días. Una cuenta sin marcas va ahí al entrar.
+- **Límite de IA** por cuenta y mes: `AI_DEFAULT_MONTHLY_BUDGET_USD` (por
+  defecto 1,5 $) para las cuentas nuevas; lo gastado queda en `ai_usage`.
+- **Planes y análisis en segundo plano** (`lib/ai-jobs.ts`): Netlify corta
+  las peticiones a los 60 s, así que se ejecutan en la función en segundo
+  plano `netlify/functions/ai-worker.mts` (hasta 15 min, usa `CRON_SECRET`).
+- **Tokens de Instagram cifrados** con `TOKEN_ENCRYPTION_KEY`
+  (`openssl rand -base64 32`). Sin ella se guardan sin cifrar; los antiguos
+  se cifran la próxima vez que se escriben. **No la cambies ni la pierdas**:
+  sin ella no se pueden leer los tokens ya cifrados.
+- **Login** con freno a la fuerza bruta (8 fallos en 15 min por email).
+- **Pruebas sin gastar**: `AI_MODE=mock` devuelve planes y análisis de
+  ejemplo sin llamar a Anthropic.
+
+## Dashboard e informes para el cliente
+
+- El inicio (`/dashboard`, `lib/dashboard.ts`) muestra: tareas de hoy
+  (aprobaciones pendientes, atrasadas, fallidas, piezas por producir esta
+  semana, avisos de conexión, planes vencidos, uso de IA), la semana en tira,
+  y cómo va cada marca (tarjeta si la cuenta tiene una sola marca, tabla con
+  semáforo si tiene varias), con recomendación y mapa de mejores horas.
+  No gasta IA ni llama a Instagram.
+- Informe mensual para el cliente: botón "Informe" (dashboard y Métricas)
+  que genera un enlace público firmado `/informe/<token>` (90 días), listo
+  para imprimir o guardar en PDF. Firma con `REPORT_LINK_SECRET` (o, si no
+  existe, `CRON_SECRET`).

@@ -12,6 +12,7 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+  if (!user.workspaceId) return NextResponse.json({ error: "Tu cuenta no tiene espacio de trabajo." }, { status: 403 });
   const body = await req.json();
 
   if (!body.name || typeof body.name !== "string") {
@@ -32,6 +33,7 @@ export async function POST(req: NextRequest) {
     toneOfVoice: body.toneOfVoice || null,
     visualIdentity: body.visualIdentity || null,
     contentPillars: body.contentPillars || null,
+    workspaceId: user.workspaceId,
   });
 
   return NextResponse.json(client, { status: 201 });

@@ -34,6 +34,8 @@ export async function PATCH(
   // El dueño no se cambia por aquí (eso podría usarse para "robar" un
   // cliente compartido); para eso está /api/clients/[id]/share.
   delete body.ownerId;
+  // Tampoco se puede mover a otro espacio de trabajo.
+  delete body.workspaceId;
   const client = await updateClient(id, body);
   return NextResponse.json(client);
 }
@@ -49,7 +51,7 @@ export async function DELETE(
   if (!client) {
     return NextResponse.json({ error: "Cliente no encontrado." }, { status: 404 });
   }
-  if (client.ownerId !== user.id) {
+  if (client.ownerId !== user.id || client.workspaceId !== user.workspaceId) {
     return NextResponse.json(
       { error: "Solo quien creó este cliente puede eliminarlo." },
       { status: 403 }

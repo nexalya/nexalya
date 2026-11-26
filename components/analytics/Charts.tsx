@@ -128,18 +128,18 @@ export function TrendChart({
   return (
     <div className="card p-4" ref={boxRef}>
       <div className="flex items-baseline justify-between gap-2 mb-2 min-h-[20px]">
-        <h3 className="text-sm font-medium text-slate-700">{title}</h3>
+        <h3 className="text-sm font-medium text-ink">{title}</h3>
         {hovered && (
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-ink-3">
             {shortDate(hovered.date)} ·{" "}
-            <span className="font-medium text-slate-800">
+            <span className="font-medium text-ink">
               {hovered.value === null ? "sin publicaciones" : `${formatValue(hovered.value, valueFormat)} ${valueLabel}`}
             </span>
           </span>
         )}
       </div>
       {!hasData ? (
-        <div className="flex items-center justify-center text-xs text-slate-400" style={{ height: H * 0.6 }}>
+        <div className="flex items-center justify-center text-xs text-ink-3" style={{ height: H * 0.6 }}>
           {emptyText}
         </div>
       ) : (
@@ -217,18 +217,18 @@ export function HBarList({
   const max = Math.max(...rows.map((r) => r.value ?? 0), 0) || 1;
   return (
     <div className="card p-4">
-      <h3 className="text-sm font-medium text-slate-700 mb-3">{title}</h3>
+      <h3 className="text-sm font-medium text-ink mb-3">{title}</h3>
       <div className="space-y-2.5">
         {rows.map((r) => (
           <div key={r.label} className="grid grid-cols-[80px_1fr_auto] items-center gap-3 text-sm">
-            <span className="text-slate-600">{r.label}</span>
-            <span className="h-3 rounded bg-slate-100 overflow-hidden" title={r.note}>
+            <span className="text-ink-2">{r.label}</span>
+            <span className="h-3 rounded bg-canvas overflow-hidden" title={r.note}>
               <span
                 className="block h-full rounded bg-brand-500"
                 style={{ width: `${((r.value ?? 0) / max) * 100}%` }}
               />
             </span>
-            <span className="text-slate-800 font-medium tabular-nums text-right min-w-[56px]">
+            <span className="text-ink font-medium tabular-nums text-right min-w-[56px]">
               {r.value === null ? "—" : formatValue(r.value, valueFormat)}
             </span>
           </div>

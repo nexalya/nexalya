@@ -41,7 +41,7 @@ export default function ChangePasswordForm() {
           required
           value={form.currentPassword}
           onChange={(e) => setForm({ ...form, currentPassword: e.target.value })}
-          className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+          className="tap w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
         />
       </div>
       <div>
@@ -52,13 +52,13 @@ export default function ChangePasswordForm() {
           minLength={8}
           value={form.newPassword}
           onChange={(e) => setForm({ ...form, newPassword: e.target.value })}
-          className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+          className="tap w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
         />
       </div>
       <button
         type="submit"
         disabled={loading}
-        className="rounded-md bg-brand-600 text-white text-sm font-medium px-4 py-2 hover:bg-brand-700 disabled:opacity-60"
+        className="tap rounded-md bg-brand-600 text-white text-sm font-medium px-4 py-2 hover:bg-brand-700 disabled:opacity-60"
       >
         {loading ? "Guardando…" : "Cambiar contraseña"}
       </button>

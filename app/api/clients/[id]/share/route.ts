@@ -16,7 +16,7 @@ async function requireOwner(clientId: string) {
   if (!user) return { error: NextResponse.json({ error: "No autenticado." }, { status: 401 }) };
   const client = await getClient(clientId);
   if (!client) return { error: NextResponse.json({ error: "Cliente no encontrado." }, { status: 404 }) };
-  if (client.ownerId !== user.id) {
+  if (client.ownerId !== user.id || client.workspaceId !== user.workspaceId) {
     return {
       error: NextResponse.json(
         { error: "Solo quien creó este cliente puede gestionar con quién se comparte." },
@@ -48,7 +48,11 @@ export async function POST(
   const body = await req.json().catch(() => ({}));
   const userId = typeof body.userId === "string" ? body.userId : "";
   if (!userId) return NextResponse.json({ error: "Falta 'userId'." }, { status: 400 });
-  if (!await getUserById(userId)) return NextResponse.json({ error: "Usuario no encontrado." }, { status: 404 });
+  const target = await getUserById(userId);
+  // Solo se puede compartir con gente del mismo espacio de trabajo.
+  if (!target || target.workspaceId !== result.user.workspaceId) {
+    return NextResponse.json({ error: "Usuario no encontrado." }, { status: 404 });
+  }
 
   await shareClientWithUser(id, userId);
   return NextResponse.json(await listClientShares(id), { status: 201 });

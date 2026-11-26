@@ -56,7 +56,7 @@ export default function FollowerSnapshotForm({
 
   return (
     <div className="space-y-2">
-      <form onSubmit={handleSubmit} className="flex items-end gap-2">
+      <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-2">
         <div>
           <label className="label">Fecha</label>
           <input type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} />

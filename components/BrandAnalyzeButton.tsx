@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { startAndWaitAiJob } from "@/lib/ai-job-client";
 
 export type ContentPillarResult = {
   name: string;
@@ -46,13 +47,8 @@ export default function BrandAnalyzeButton({
     }
     setLoading(true);
     try {
-      const res = await fetch("/api/clients/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, sector, igHandle, website }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "No se pudo analizar la marca.");
+      // Se ejecuta en segundo plano (puede pasar de un minuto).
+      const data = await startAndWaitAiJob<BrandAnalysisResult>("/api/clients/analyze", { name, sector, igHandle, website });
       onResult(data);
     } catch (err) {
       setError((err as Error).message);
@@ -64,7 +60,7 @@ export default function BrandAnalyzeButton({
   return (
     <div>
       <button type="button" onClick={handleClick} disabled={loading} className="btn-secondary text-xs">
-        {loading ? "Analizando…" : "✨ Analizar con IA (rellena el resto a partir de Instagram/web)"}
+        {loading ? "Analizando Instagram y web… (1-2 min)" : "✨ Analizar con IA (rellena el resto a partir de Instagram/web)"}
       </button>
       {error && <p className="text-xs text-red-600 mt-1.5">{error}</p>}
     </div>

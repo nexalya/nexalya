@@ -43,7 +43,7 @@ import {
   type ContentItem,
   type IgMedia,
 } from "@/lib/db-turso";
-import { getFormatKey } from "@/components/ContentFormatIcons";
+import { getFormatKey } from "@/lib/formats";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -296,11 +296,10 @@ export async function syncClient(client: Client): Promise<ClientSyncResult> {
     for (const entry of [...feed, ...stories]) {
       const isNew = !known.has(entry.id);
       if (isNew) result.imported++;
-      // Las ya conocidas solo se refrescan la primera semana (por si se
-      // edita el texto): así cada pasada no reescribe 90 días enteros.
-      if (isNew || now - new Date(entry.timestamp).getTime() <= 7 * DAY) {
-        await upsertIgMedia(toMediaRow(client.id, entry));
-      }
+      // Se refrescan todas en cada pasada: las URL de las miniaturas que da
+      // Instagram caducan a los pocos días, y sin renovarlas no se ven en
+      // la analítica ni en los informes.
+      await upsertIgMedia(toMediaRow(client.id, entry));
     }
     const activeStoryIds = new Set(stories.map((s) => s.id));
 

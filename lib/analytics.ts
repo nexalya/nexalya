@@ -12,7 +12,7 @@
  */
 
 import type { FollowerSnapshot, IgMediaWithItem } from "@/lib/db-turso";
-import { FORMAT_LABELS, igFormatKey, igTitle } from "@/components/ContentFormatIcons";
+import { FORMAT_LABELS, igFormatKey, igTitle } from "@/lib/formats";
 
 const DAY = 86400000;
 const TIME_ZONE = "Europe/Madrid";
@@ -159,7 +159,7 @@ function ratio(n: number): string {
 }
 
 export function pct(n: number | null, digits = 1): string {
-  return n === null ? "—" : `${(n * 100).toLocaleString("es-ES", { maximumFractionDigits: digits })}%`;
+  return n === null ? "—" : `${(n * 100).toLocaleString("es-ES", { maximumFractionDigits: digits })}\u00a0%`;
 }
 
 function dayRange(fromMs: number, toMs: number): string[] {

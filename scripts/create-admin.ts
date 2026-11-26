@@ -11,7 +11,7 @@
 // no tenía ningún efecto en la web real. Corregido para usar lib/db-turso,
 // la misma base de datos que usa nexalya.es.)
 
-import { createUser, getUserByEmailWithHash, updateUserPassword } from "../lib/db-turso";
+import { createUser, getUserByEmailWithHash, updateUserPassword, INTERNAL_WORKSPACE_ID } from "../lib/db-turso";
 import { hashPassword, generateTempPassword } from "../lib/auth";
 
 const [, , name, email] = process.argv;
@@ -34,7 +34,15 @@ async function main() {
       console.error('  npx tsx --env-file=.env.local scripts/create-admin.ts "Nombre" email@dominio.com');
       process.exit(1);
     }
-    await createUser({ name, email, passwordHash: hashPassword(tempPassword) });
+    // Las cuentas creadas con este script son del equipo de Innovapro
+    // (espacio interno). Las cuentas de fuera se registran desde /registro.
+    await createUser({
+      name,
+      email,
+      passwordHash: hashPassword(tempPassword),
+      workspaceId: INTERNAL_WORKSPACE_ID,
+      workspaceRole: "member",
+    });
     console.log(`Cuenta creada para ${name} <${email}>.`);
   }
 

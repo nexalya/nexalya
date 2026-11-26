@@ -19,7 +19,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
         <div>
           <h1 className="text-2xl font-semibold">Clientes</h1>
           <p className="text-slate-500 text-sm mt-1">
-            Todas las marcas que gestiona el equipo de Innovapro.
+            Las marcas de tu cuenta.
           </p>
         </div>
         <NewClientForm />

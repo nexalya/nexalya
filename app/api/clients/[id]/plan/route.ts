@@ -1,23 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   getClient,
-  updateClient,
   listPlanItems,
   listIdeaBank,
-  listContentItems,
   getLatestPlanBatch,
-  createPlanBatch,
-  createPlanItem,
-  updatePlanItem,
-  createContentItem,
-  createIdeaBankItem,
-  deleteIdeaPlanItemsForClient,
   userCanAccessClient,
-  listIgMedia,
-  listFollowerSnapshots,
+  getActivePlanJob,
 } from "@/lib/db-turso";
-import { buildAiPerformanceContext } from "@/lib/analytics";
-import { generateContentPlan, madridScheduledAt, defaultHourForFormat } from "@/lib/ai";
+import { startAiJob } from "@/lib/ai-jobs";
+import { checkAiStart } from "@/lib/ai-budget";
 import { getCurrentUser } from "@/lib/auth";
 
 export async function GET(
@@ -48,8 +39,12 @@ export async function GET(
   return NextResponse.json({ planItems, ideaBank, latestBatch, daysSinceGenerated, isDue, periodDays });
 }
 
+// Lanza la generación del plan en segundo plano y responde al momento con
+// el id de la tarea; la pantalla consulta /api/ai-jobs/[id] hasta que
+// termina (ver lib/ai-jobs.ts). Opcional en el cuerpo: periodDays (7-31) y
+// startDate (YYYY-MM-DD).
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const user = await getCurrentUser();
@@ -59,101 +54,20 @@ export async function POST(
   if (!client) {
     return NextResponse.json({ error: "Cliente no encontrado." }, { status: 404 });
   }
-  if (!await userCanAccessClient(id, user.id)) {
+  if (!await userCanAccessClient(id, user.id) || !client.workspaceId) {
     return NextResponse.json({ error: "No tienes acceso a este cliente." }, { status: 403 });
   }
 
-  try {
-    const recentPlanItems = await listPlanItems(id);
-    const recentIdeas = await listIdeaBank(id);
-    // Publicaciones reales (publicadas de verdad, con o sin métricas ya
-    // rellenas) de este cliente, para que el plan nuevo tenga en cuenta
-    // qué funcionó y qué no en vez de proponer a ciegas cada vez.
-    const recentPublishedItems = (await listContentItems({ clientId: id })).filter((i) => i.status === "PUBLISHED");
-    // Con Instagram conectado, la IA recibe el análisis completo de qué
-    // publicaciones funcionan y cuáles no (y por qué), no solo números.
-    const instagramPerformanceContext =
-      client.accessToken && client.igUserId
-        ? buildAiPerformanceContext(await listIgMedia(id), await listFollowerSnapshots(id))
-        : null;
-    const generated = await generateContentPlan(client, {
-      recentPlanItems,
-      recentIdeas,
-      recentPublishedItems,
-      instagramPerformanceContext,
-    });
+  const active = await getActivePlanJob(id);
+  if (active) return NextResponse.json({ jobId: active.id, alreadyRunning: true }, { status: 202 });
 
-    const batch = await createPlanBatch({
-      clientId: id,
-      periodDays: client.planPeriodDays || 30,
-      trendsSummary: generated.trendsSummary,
-      model: generated.model,
-    });
+  const budget = await checkAiStart(client.workspaceId);
+  if (!budget.ok) return NextResponse.json({ error: budget.error }, { status: 429 });
 
-    await deleteIdeaPlanItemsForClient(id);
-    for (const item of generated.plan) {
-      const planItem = await createPlanItem({
-        clientId: id,
-        planBatchId: batch.id,
-        date: item.date,
-        day: item.day,
-        format: item.format,
-        family: item.family,
-        topic: item.topic,
-        objective: item.objective,
-        kpi: item.kpi,
-        keyword: item.keyword,
-        notes: item.notes,
-        status: "IDEA",
-      });
+  const body = await req.json().catch(() => ({}));
+  const periodDays = Number.isInteger(body.periodDays) && body.periodDays >= 7 && body.periodDays <= 31 ? body.periodDays : client.planPeriodDays || 30;
+  const startDate = typeof body.startDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.startDate) ? body.startDate : null;
 
-      // Cada fila del plan se convierte directamente en un borrador real
-      // en el calendario (no se queda solo en la tabla de temas), con
-      // texto ya redactado por la IA: así cada mes el equipo revisa y
-      // pone la foto/vídeo real en vez de crear cada publicación a mano
-      // desde cero. La fila del plan queda enlazada al borrador
-      // (contentItemId) y pasa de "Idea" a "Programada".
-      const isReel = (item.format || "").toLowerCase().includes("reel");
-      const caption =
-        item.caption ||
-        [item.topic, item.objective ? `Objetivo: ${item.objective}` : null, item.notes]
-          .filter(Boolean)
-          .join("\n\n");
-
-      const contentItem = await createContentItem({
-        clientId: id,
-        title: item.topic || item.family || "Publicación sin título",
-        caption,
-        mediaUrl: `https://picsum.photos/seed/plan-${planItem.id}/600/600`,
-        mediaType: isReel ? "VIDEO" : "IMAGE",
-        platform: "INSTAGRAM",
-        scheduledAt: madridScheduledAt(item.date, defaultHourForFormat(item.format)),
-        status: "DRAFT",
-        productionNotes: item.production ? JSON.stringify({ format: item.format, ...item.production }) : null,
-      });
-
-      await updatePlanItem(planItem.id, { status: "SCHEDULED", contentItemId: contentItem.id });
-    }
-    for (const idea of generated.ideas) {
-      await createIdeaBankItem({
-        clientId: id,
-        planBatchId: batch.id,
-        priority: idea.priority,
-        family: idea.family,
-        idea: idea.idea,
-        hook: idea.hook,
-        execution: idea.execution,
-        resources: idea.resources,
-        duration: idea.duration,
-        objective: idea.objective,
-        whenToUse: idea.whenToUse,
-      });
-    }
-
-    await updateClient(id, { lastPlanGeneratedAt: new Date().toISOString() });
-
-    return NextResponse.json({ ok: true, batch });
-  } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
-  }
+  const job = await startAiJob({ kind: "plan", workspaceId: client.workspaceId, clientId: id, userId: user.id, periodDays, startDate }, req.nextUrl.origin);
+  return NextResponse.json({ jobId: job.id }, { status: 202 });
 }
