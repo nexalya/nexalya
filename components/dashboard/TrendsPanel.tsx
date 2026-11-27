@@ -48,10 +48,17 @@ export default function TrendsPanel({ clients }: { clients: Pick<ClientHealth, "
   const y = (v: number) => pad.t + ih - ((v - lo) / (hi - lo || 1)) * ih;
 
   // Curva suave (Catmull-Rom → Bézier) que se corta en las semanas sin dato.
+  // Las semanas sin dato (p. ej. seguidores antes de empezar el registro
+  // diario) cortan la línea; nunca quedan tramos vacíos (rompían la página).
   const segments: { i: number; v: number }[][] = [];
+  let open = false;
   points.forEach((p, i) => {
-    if (p.v === null) return segments.push([]);
-    if (!segments.length) segments.push([]);
+    if (p.v === null) {
+      open = false;
+      return;
+    }
+    if (!open) segments.push([]);
+    open = true;
     segments[segments.length - 1].push({ i, v: p.v });
   });
   const pathOf = (seg: { i: number; v: number }[]) => {
