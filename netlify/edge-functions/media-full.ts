@@ -76,4 +76,4 @@ export default async (req: Request) => {
   return new Response(body, { status: partial ? 206 : 200, headers });
 };
 
-export const config = { path: "/media-full/*", method: ["GET", "HEAD"] };
+export const config = { path: "/media-full/*" };
