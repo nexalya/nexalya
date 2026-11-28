@@ -13,10 +13,11 @@
  * ahí. Se empieza a preparar unos minutos ANTES de la hora (contenedores
  * listos), y solo se publica cuando llega la hora.
  *
- * Los vídeos se suben con la subida reanudable de Instagram
- * (rupload.facebook.com), trozo a trozo desde Netlify Blobs: así no hace
- * falta que el vídeo esté en una URL pública (Netlify no sirve respuestas
- * tan grandes). Las imágenes sí se pasan por URL (/api/media/<clave>.jpg).
+ * Instagram se descarga los archivos desde enlaces públicos: las imágenes
+ * desde /api/media/<clave>.jpg y los vídeos ENTEROS desde /media-full/
+ * <clave>.mp4 (Edge Function, porque una función normal no puede devolver
+ * más de ~6 MB). La subida por trozos (rupload) no sirve: Meta solo la
+ * permite con Facebook Login, y Nexalya usa Instagram Login.
  *
  * Con PUBLISH_MODE=mock no se llama a Instagram: se simulan los pasos (para
  * probar la pantalla en local sin publicar nada de verdad).
@@ -29,12 +30,11 @@ import {
   updateContentItem,
   type ContentItemWithClient,
 } from "@/lib/db-turso";
-import { getChunk, getManifest, publicMediaUrl } from "@/lib/media-store";
+import { publicMediaUrl, publicVideoUrl } from "@/lib/media-store";
 import { parseMedia, validatePublication, type PlannerFormat, type PlannerMedia, type PubData } from "@/lib/planner";
 
 const API_VERSION = "v21.0";
 const GRAPH = `https://graph.instagram.com/${API_VERSION}`;
-const RUPLOAD = `https://rupload.facebook.com/ig-api-upload/${API_VERSION}`;
 const MAX_ATTEMPTS = 5;
 
 class IgError extends Error {
@@ -114,47 +114,6 @@ async function advance(
     return String(r.id);
   }
 
-  // Sube (o sigue subiendo) un vídeo al contenedor. false = se acabó el tiempo.
-  async function uploadVideo(m: PlannerMedia, state: { containerId?: string; uploaded?: number }) {
-    const manifest = await getManifest(m.key);
-    if (!manifest?.complete) throw new IgError(`El archivo «${m.name}» ya no está disponible; vuelve a subirlo.`, false);
-    state.uploaded ??= 0;
-    while (state.uploaded < manifest.size) {
-      if (timeLeft() < 3500) return false;
-      const index = Math.floor(state.uploaded / manifest.chunkSize);
-      const chunk = await getChunk(manifest.key, index);
-      if (!chunk) throw new IgError(`Falta un trozo de «${m.name}»; vuelve a subirlo.`, false);
-      const body = chunk.subarray(state.uploaded - index * manifest.chunkSize);
-      let res: Response;
-      try {
-        res = await fetch(`${RUPLOAD}/${state.containerId}`, {
-          method: "POST",
-          headers: {
-            Authorization: `OAuth ${token}`,
-            offset: String(state.uploaded),
-            file_size: String(manifest.size),
-          },
-          body: body as unknown as BodyInit,
-        });
-      } catch (err) {
-        throw new IgError(`Se cortó la subida del vídeo: ${(err as Error).message}`, true);
-      }
-      const j = (await res.json().catch(() => ({}))) as {
-        success?: boolean;
-        debug_info?: { message?: string };
-        error?: { message?: string };
-      };
-      if (!res.ok || j.success === false) {
-        throw new IgError(
-          j.debug_info?.message || j.error?.message || `Error subiendo el vídeo (${res.status}).`,
-          res.status >= 500
-        );
-      }
-      state.uploaded += body.byteLength;
-    }
-    return true;
-  }
-
   async function containerStatus(id: string): Promise<{ code: string; text: string }> {
     const r = await igCall("GET", `/${id}`, { fields: "status_code,status" }, token!);
     return { code: String(r.status_code ?? ""), text: String(r.status ?? "") };
@@ -186,11 +145,11 @@ async function advance(
           if (timeLeft() < 3000) return waitingUpload();
           child.containerId =
             m.kind === "video"
-              ? await createContainer({ media_type: "VIDEO", is_carousel_item: "true", upload_type: "resumable" })
+              ? await createContainer({ media_type: "VIDEO", is_carousel_item: "true", video_url: publicVideoUrl(m.key) })
               : await createContainer({ is_carousel_item: "true", image_url: publicMediaUrl(m.key, "jpg") });
-          if (m.kind === "video") child.uploaded = 0;
+          // Instagram descarga el vídeo él mismo desde video_url.
+          if (m.kind === "video") child.uploaded = m.size;
         }
-        if (m.kind === "video" && !(await uploadVideo(m, child))) return waitingUpload();
       }
       if (!pd.containerId) {
         // El carrusel solo se crea cuando todas las diapositivas están procesadas.
@@ -220,12 +179,13 @@ async function advance(
             : format === "STORY"
               ? { media_type: "STORIES" }
               : { caption: item.caption };
+        // Con «Instagram Login» no existe la subida por trozos (solo con
+        // Facebook Login): Instagram se descarga el vídeo desde video_url.
         pd.containerId = isVideo
-          ? await createContainer({ ...base, upload_type: "resumable" })
+          ? await createContainer({ ...base, video_url: publicVideoUrl(m.key) })
           : await createContainer({ ...base, image_url: publicMediaUrl(m.key, "jpg") });
-        if (isVideo) pd.uploaded = 0;
+        if (isVideo) pd.uploaded = m.size;
       }
-      if (isVideo && !(await uploadVideo(m, pd))) return waitingUpload();
     }
 
     // ---- 2. Esperar a que Instagram lo procese ----

@@ -190,6 +190,12 @@ export async function deleteMedia(m: MediaManifest) {
 }
 
 /** URL pública de un archivo (la que Instagram descarga en imágenes). */
+/** Enlace público al vídeo ENTERO (Edge Function media-full), para el video_url de Instagram. */
+export function publicVideoUrl(key: string): string {
+  const base = (process.env.APP_URL || process.env.URL || "").replace(/\/$/, "");
+  return `${base}/media-full/${key}.mp4`;
+}
+
 export function publicMediaUrl(key: string, ext?: string): string {
   const base = (process.env.APP_URL || process.env.URL || "").replace(/\/$/, "");
   return `${base}/api/media/${key}${ext ? `.${ext}` : ""}`;
