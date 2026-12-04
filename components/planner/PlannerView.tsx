@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Composer from "@/components/planner/Composer";
+import ApprovalLinkButton from "@/components/planner/ApprovalLinkButton";
 import { FORMAT_ICONS } from "@/components/ContentFormatIcons";
 import { PLANNER_FORMATS, PLANNER_FORMAT_LABELS, PUB_STATE_LABELS, type PlannerFormat } from "@/lib/planner";
 import { addDays, dayKey, longDay, madridParts, madridToIso, monthTitle, timeKey, weekday } from "@/components/planner/time";
@@ -203,6 +204,7 @@ export default function PlannerView({
               </button>
             ))}
           </div>
+          <ApprovalLinkButton clientId={account.clientId} />
           <button onClick={() => setComposer({ item: null, day: null })} className="btn-primary whitespace-nowrap">
             Nueva publicación
           </button>

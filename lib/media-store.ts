@@ -46,18 +46,25 @@ async function netlifyBackend(): Promise<Backend | null> {
   if (process.env.MEDIA_STORE === "fs") return null;
   try {
     const { getStore } = await import("@netlify/blobs");
-    const store = getStore({ name: "nexalya-media", consistency: "strong" });
+    // Comprueba ya aquí que hay entorno de Blobs (fuera de Netlify lanza).
+    getStore({ name: "nexalya-media", consistency: "strong" });
+    // El almacén se pide de nuevo en CADA operación: lleva dentro el token
+    // de acceso de la invocación en curso, y ese token caduca. La tarea de
+    // publicar llama cada 5 min y mantiene viva la misma instancia durante
+    // días, así que un almacén guardado en memoria acababa dando
+    // «Failed to decode token: Token expired» (500 en /api/media, 04/12/2026).
+    const store = () => getStore({ name: "nexalya-media", consistency: "strong" });
     return {
       async getBytes(name) {
-        const buf = await store.get(name, { type: "arrayBuffer" });
+        const buf = await store().get(name, { type: "arrayBuffer" });
         return buf ? new Uint8Array(buf) : null;
       },
       async setBytes(name, data) {
         // Copia a un ArrayBuffer propio: set() no acepta vistas parciales.
-        await store.set(name, data.slice().buffer as ArrayBuffer);
+        await store().set(name, data.slice().buffer as ArrayBuffer);
       },
       async delete(name) {
-        await store.delete(name);
+        await store().delete(name);
       },
     };
   } catch {

@@ -50,12 +50,14 @@ export default function PrivacyPage() {
           acceso, obtenemos su identificador y nombre de usuario, el número de seguidores, las publicaciones e
           historias publicadas (texto, enlace, miniatura, fecha y tipo) y sus estadísticas (alcance,
           visualizaciones, me gusta, comentarios, guardados, compartidos, visitas al perfil, respuestas y
-          seguidores ganados), además del token de acceso que permite leerlas.
+          seguidores ganados), además del token de acceso que permite leerlas y publicar.
         </li>
       </ul>
       <p className="mt-2">
         No accedemos a mensajes directos, no vemos la contraseña de Instagram (el inicio de sesión se hace en la web
-        de Instagram) y no publicamos nada en nombre de la cuenta con este acceso: es solo de lectura.
+        de Instagram). Solo publicamos en la cuenta las publicaciones e historias que el equipo de la cuenta o su
+        agencia han programado y aprobado antes en el Planificador de Nexalya; nunca publicamos nada por nuestra
+        cuenta ni cambiamos el perfil o los ajustes.
       </p>
 
       <H2>3. Para qué los usamos</H2>

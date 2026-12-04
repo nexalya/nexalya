@@ -31,7 +31,7 @@ export default async function ConnectInvitePage({ params }: { params: Promise<{ 
       </div>
 
       <ul className="text-sm text-slate-600 space-y-1.5">
-        <li className="flex gap-2"><span aria-hidden className="text-emerald-600">✓</span> Solo lectura: no publicamos nada ni cambiamos tu cuenta.</li>
+        <li className="flex gap-2"><span aria-hidden className="text-emerald-600">✓</span> Leemos tus estadísticas y publicamos el contenido que acordemos contigo; no cambiamos tu perfil ni tus ajustes.</li>
         <li className="flex gap-2"><span aria-hidden className="text-emerald-600">✓</span> No vemos tu contraseña: inicias sesión en la propia web de Instagram.</li>
         <li className="flex gap-2"><span aria-hidden className="text-emerald-600">✓</span> Puedes quitar el acceso cuando quieras desde los ajustes de Instagram.</li>
       </ul>
