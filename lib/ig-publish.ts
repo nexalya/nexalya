@@ -109,7 +109,16 @@ async function advance(
   const timeLeft = () => opts.deadline - Date.now();
 
   async function createContainer(params: Record<string, string | undefined>) {
-    const r = await igCall("POST", `/${igUserId}/media`, params, token!);
+    let r;
+    try {
+      r = await igCall("POST", `/${igUserId}/media`, params, token!);
+    } catch (err) {
+      // Si Instagram no admite la etiqueta en este tipo (p. ej. historias),
+      // se publica igual sin ella antes que dejar de publicar.
+      if (!params.is_ai_generated || !(err instanceof IgError) || !/is_ai_generated/i.test(err.message)) throw err;
+      const { is_ai_generated: _omit, ...rest } = params;
+      r = await igCall("POST", `/${igUserId}/media`, rest, token!);
+    }
     if (!r.id) throw new IgError("Instagram no devolvió el contenedor.", true);
     return String(r.id);
   }
@@ -133,6 +142,12 @@ async function advance(
   }
 
   const waitingUpload = (): Outcome => ({ kind: "waiting", pubState: "UPLOADING", pubData: pd, progress: uploadProgress() });
+
+  // Etiqueta «Info de IA» (is_ai_generated, junio 2026). Sin decidir = los
+  // reels y cualquier vídeo (también historias de vídeo).
+  const hasVideo = media.some((m) => m.kind === "video");
+  const aiGenerated = (item.aiLabel ?? (format === "REEL" || hasVideo ? 1 : 0)) === 1;
+  const aiParam = aiGenerated ? { is_ai_generated: "true" } : {};
 
   try {
     // ---- 1. Contenedores y subida ----
@@ -162,6 +177,7 @@ async function advance(
           media_type: "CAROUSEL",
           children: pd.children.map((c) => c.containerId).join(","),
           caption: item.caption,
+          ...aiParam,
         });
       }
     } else {
@@ -175,10 +191,11 @@ async function advance(
                 caption: item.caption,
                 share_to_feed: item.shareToFeed === 0 ? "false" : "true",
                 cover_url: m.thumbKey ? publicMediaUrl(m.thumbKey, "jpg") : undefined,
+                ...aiParam,
               }
             : format === "STORY"
-              ? { media_type: "STORIES" }
-              : { caption: item.caption };
+              ? { media_type: "STORIES", ...aiParam }
+              : { caption: item.caption, ...aiParam };
         // Con «Instagram Login» no existe la subida por trozos (solo con
         // Facebook Login): Instagram se descarga el vídeo desde video_url.
         pd.containerId = isVideo

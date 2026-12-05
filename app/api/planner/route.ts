@@ -30,6 +30,7 @@ export async function POST(req: NextRequest) {
     media: d.media!,
     autoPublish: d.autoPublish!,
     shareToFeed: d.shareToFeed!,
+    aiLabel: d.aiLabel ?? null,
     approval: d.approval ?? null,
     figmaUrl: d.figmaUrl ?? null,
   });

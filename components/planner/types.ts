@@ -21,6 +21,8 @@ export interface PlannerItem {
   status: string;
   autoPublish: boolean;
   shareToFeed: boolean;
+  /** Etiqueta «Info de IA»: null = automático (reels sí). */
+  aiLabel: boolean | null;
   pubState: string | null;
   errorMessage: string | null;
   permalink: string | null;

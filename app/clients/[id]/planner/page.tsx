@@ -39,6 +39,7 @@ export default async function PlannerPage({
       status: i.status,
       autoPublish: i.autoPublish === 1,
       shareToFeed: i.shareToFeed !== 0,
+      aiLabel: i.aiLabel === null || i.aiLabel === undefined ? null : i.aiLabel === 1,
       pubState: i.pubState,
       errorMessage: i.errorMessage,
       permalink: i.permalink,

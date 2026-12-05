@@ -326,6 +326,9 @@ async function initSchema() {
   await ensureColumn("content_items", "media TEXT");
   await ensureColumn("content_items", "autoPublish INTEGER DEFAULT 0");
   await ensureColumn("content_items", "shareToFeed INTEGER DEFAULT 1");
+  // aiLabel: etiqueta «Info de IA» de Instagram. NULL = automático (los
+  //   reels sí, el resto no); 1 = siempre; 0 = nunca.
+  await ensureColumn("content_items", "aiLabel INTEGER");
   await ensureColumn("content_items", "pubState TEXT");
   await ensureColumn("content_items", "pubData TEXT");
   await ensureColumn("content_items", "pubAttempts INTEGER DEFAULT 0");
@@ -443,6 +446,7 @@ export interface ContentItem {
   media: string | null;
   autoPublish: number | null;
   shareToFeed: number | null;
+  aiLabel: number | null;
   pubState: string | null;
   pubData: string | null;
   pubAttempts: number | null;
@@ -809,6 +813,7 @@ export async function listContentItems(filter?: {
     media: (r.media as string | null) ?? null,
     autoPublish: (r.autoPublish as number | null) ?? 0,
     shareToFeed: (r.shareToFeed as number | null) ?? 1,
+    aiLabel: (r.aiLabel as number | null) ?? null,
     pubState: (r.pubState as string | null) ?? null,
     pubData: (r.pubData as string | null) ?? null,
     pubAttempts: (r.pubAttempts as number | null) ?? 0,
@@ -877,6 +882,7 @@ export async function createContentItem(data: {
   media?: string | null;
   autoPublish?: number;
   shareToFeed?: number;
+  aiLabel?: number | null;
   approval?: string | null;
   figmaUrl?: string | null;
 }): Promise<ContentItem> {
@@ -886,8 +892,8 @@ export async function createContentItem(data: {
   await run(
     `INSERT INTO content_items
       (id, clientId, title, caption, mediaUrl, mediaType, platform, scheduledAt, status, publishedAt, errorMessage, productionNotes,
-       format, media, autoPublish, shareToFeed, approval, figmaUrl, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       format, media, autoPublish, shareToFeed, aiLabel, approval, figmaUrl, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       data.clientId,
@@ -903,6 +909,7 @@ export async function createContentItem(data: {
       data.media ?? null,
       data.autoPublish ?? 0,
       data.shareToFeed ?? 1,
+      data.aiLabel ?? null,
       data.approval ?? null,
       data.figmaUrl ?? null,
       ts,
@@ -922,7 +929,7 @@ export async function updateContentItem(id: string, data: Partial<ContentItem>):
       scheduledAt = ?, status = ?, publishedAt = ?, errorMessage = ?,
       reach = ?, likes = ?, comments = ?, saves = ?, shares = ?, profileVisits = ?, followersGained = ?, metricsUpdatedAt = ?,
       remoteId = ?, productionNotes = ?,
-      format = ?, media = ?, autoPublish = ?, shareToFeed = ?, pubState = ?, pubData = ?, pubAttempts = ?,
+      format = ?, media = ?, autoPublish = ?, shareToFeed = ?, aiLabel = ?, pubState = ?, pubData = ?, pubAttempts = ?,
       pubLockedUntil = ?, permalink = ?, approval = ?, approvalNote = ?, approvedAt = ?, figmaUrl = ?, updatedAt = ?
      WHERE id = ?`,
     [
@@ -949,6 +956,7 @@ export async function updateContentItem(id: string, data: Partial<ContentItem>):
       merged.media ?? null,
       merged.autoPublish ?? 0,
       merged.shareToFeed ?? 1,
+      merged.aiLabel ?? null,
       merged.pubState ?? null,
       merged.pubData ?? null,
       merged.pubAttempts ?? 0,

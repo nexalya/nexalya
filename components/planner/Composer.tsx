@@ -92,6 +92,9 @@ export default function Composer({
   const [time, setTime] = useState(item ? timeKey(item.scheduledAt) : "13:00");
   const [autoPublish, setAutoPublish] = useState(item ? item.autoPublish || item.status !== "SCHEDULED" : true);
   const [shareToFeed, setShareToFeed] = useState(item?.shareToFeed ?? true);
+  // null = automático: los reels llevan la etiqueta de IA, el resto no.
+  const [aiLabel, setAiLabel] = useState<boolean | null>(item?.aiLabel ?? null);
+  const aiLabelOn = aiLabel ?? (format === "REEL" || slots.some((x) => x.kind === "video"));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [publish, setPublish] = useState<PublishProgress | null>(null);
@@ -196,6 +199,7 @@ export default function Composer({
         scheduledAt: madridToIso(date, time),
         autoPublish,
         shareToFeed,
+        aiLabel,
         mode,
         needsApproval,
         figmaUrl: figmaUrl.trim() || null,
@@ -541,6 +545,14 @@ export default function Composer({
                     Mostrar también en la cuadrícula del perfil
                   </label>
                 )}
+
+                <label className="flex items-start gap-2.5 text-sm text-slate-700">
+                  <input type="checkbox" checked={aiLabelOn} onChange={(e) => setAiLabel(e.target.checked)} className="mt-0.5 h-4 w-4 accent-brand-600" />
+                  <span>
+                    Marcar como contenido hecho con IA
+                    <span className="block text-xs text-slate-400">Instagram le pone la etiqueta «Info de IA». Los reels y los vídeos van marcados por defecto.</span>
+                  </span>
+                </label>
 
                 <div>
                   <span className="label">Fecha y hora (Madrid)</span>

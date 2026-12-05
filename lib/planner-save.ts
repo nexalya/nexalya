@@ -19,6 +19,8 @@ export interface PlannerBody {
   scheduledAt?: string;
   autoPublish?: boolean;
   shareToFeed?: boolean;
+  /** Etiqueta «Info de IA»: true/false fija, null = automático (reels sí). */
+  aiLabel?: boolean | null;
   /** draft = guardar sin programar · schedule = programar · now = publicar ya */
   mode?: "draft" | "schedule" | "now";
   /** true = debe esperar el OK antes de publicarse */
@@ -84,6 +86,11 @@ export async function buildPlannerPatch(
 
   const first = media[0];
   const shareToFeed = body.shareToFeed ?? (existing ? existing.shareToFeed !== 0 : true);
+  const aiLabel =
+    body.aiLabel === undefined ? (existing ? existing.aiLabel : null) : body.aiLabel === null ? null : body.aiLabel ? 1 : 0;
+  // Cambiar la etiqueta no pide otra aprobación, pero hay que volver a
+  // preparar el contenido en Instagram (la etiqueta va en el contenedor).
+  const aiLabelChanged = !!existing && (existing.aiLabel ?? null) !== aiLabel;
   const contentChanged =
     !existing ||
     existing.caption !== caption ||
@@ -110,6 +117,7 @@ export async function buildPlannerPatch(
     scheduledAt,
     autoPublish: autoPublish ? 1 : 0,
     shareToFeed: shareToFeed ? 1 : 0,
+    aiLabel,
     status,
     errorMessage: null,
     pubAttempts: 0,
@@ -123,7 +131,7 @@ export async function buildPlannerPatch(
   }
   // Si cambia lo que se publica, lo que ya estuviera preparado en Instagram
   // no vale: se vuelve a preparar desde cero.
-  if (contentChanged || mode === "draft") {
+  if (contentChanged || aiLabelChanged || mode === "draft") {
     data.pubState = null;
     data.pubData = null;
   }
