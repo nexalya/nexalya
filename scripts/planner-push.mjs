@@ -56,7 +56,10 @@ const when = opt("fecha");
 const figma = opt("figma") || null;
 const captionFile = opt("texto");
 const shareToFeed = !args.includes("--no-feed");
-const valued = new Set(["--cliente", "--formato", "--fecha", "--figma", "--texto"]);
+// --ia si|no: etiqueta «Info de IA» fija; sin la opción, automático (reels sí, imágenes no)
+const iaOpt = opt("ia");
+const aiLabel = iaOpt === undefined ? null : /^(si|sí|yes|true|1)$/i.test(iaOpt);
+const valued = new Set(["--cliente", "--formato", "--fecha", "--figma", "--texto", "--ia"]);
 const files = args.filter((a, i) => !a.startsWith("--") && !valued.has(args[i - 1]));
 
 if (!clientName || !["REEL", "POST", "CARRUSEL", "STORY"].includes(format) || !when || !files.length) {
@@ -175,6 +178,7 @@ try {
       scheduledAt: madridToIso(when),
       autoPublish: true,
       shareToFeed,
+      aiLabel,
       figmaUrl: figma,
       mode: "schedule",
     }),
