@@ -88,7 +88,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function advance(
   item: ContentItemWithClient,
-  opts: { deadline: number; allowPublish: boolean }
+  opts: {
+    deadline: number;
+    allowPublish: boolean;
+    onProgress?: (pubState: "UPLOADING" | "PROCESSING", pd: PubData) => Promise<void>;
+  }
 ): Promise<Outcome> {
   const format = (item.format ?? "POST") as PlannerFormat;
   const media = parseMedia(item.media);
@@ -141,6 +145,15 @@ async function advance(
     return total ? Math.min(1, videos.reduce((a, v) => a + v.uploaded, 0) / total) : 1;
   }
 
+  // Guarda pubData a mitad de ejecución (en orden: cada guardado lleva todo
+  // lo conseguido hasta ese momento).
+  let saveChain: Promise<void> = Promise.resolve();
+  const saveProgress = (pubState: "UPLOADING" | "PROCESSING") => {
+    if (!opts.onProgress) return saveChain;
+    saveChain = saveChain.then(() => opts.onProgress!(pubState, pd)).catch(() => {});
+    return saveChain;
+  };
+
   const waitingUpload = (): Outcome => ({ kind: "waiting", pubState: "UPLOADING", pubData: pd, progress: uploadProgress() });
 
   // Etiqueta «Info de IA» (is_ai_generated, junio 2026). Sin decidir = los
@@ -153,18 +166,28 @@ async function advance(
     // ---- 1. Contenedores y subida ----
     if (format === "CARRUSEL") {
       pd.children ??= media.map((m) => ({ key: m.key }));
-      for (let i = 0; i < media.length; i++) {
-        const m = media[i];
-        const child = pd.children[i];
-        if (!child.containerId) {
-          if (timeLeft() < 3000) return waitingUpload();
-          child.containerId =
-            m.kind === "video"
-              ? await createContainer({ media_type: "VIDEO", is_carousel_item: "true", video_url: publicVideoUrl(m.key) })
-              : await createContainer({ is_carousel_item: "true", image_url: publicMediaUrl(m.key, "jpg") });
-          // Instagram descarga el vídeo él mismo desde video_url.
-          if (m.kind === "video") child.uploaded = m.size;
-        }
+      // Instagram tarda varios segundos en aceptar cada diapositiva (se
+      // descarga la imagen al momento). Se crean todas las que faltan A LA
+      // VEZ y cada una se guarda en cuanto está, para que una ejecución
+      // cortada no pierda lo hecho (09/12: un carrusel de 6 se quedó
+      // atascado en 4 porque se creaban de una en una y sin guardar).
+      const pending = media.map((m, i) => ({ m, child: pd.children![i] })).filter(({ child }) => !child.containerId);
+      if (pending.length) {
+        if (timeLeft() < 3000) return waitingUpload();
+        const results = await Promise.allSettled(
+          pending.map(async ({ m, child }) => {
+            const id =
+              m.kind === "video"
+                ? await createContainer({ media_type: "VIDEO", is_carousel_item: "true", video_url: publicVideoUrl(m.key) })
+                : await createContainer({ is_carousel_item: "true", image_url: publicMediaUrl(m.key, "jpg") });
+            child.containerId = id;
+            // Instagram descarga el vídeo él mismo desde video_url.
+            if (m.kind === "video") child.uploaded = m.size;
+            await saveProgress("UPLOADING");
+          })
+        );
+        const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+        if (failed) throw failed.reason;
       }
       if (!pd.containerId) {
         // El carrusel solo se crea cuando todas las diapositivas están procesadas.
@@ -283,7 +306,13 @@ export async function runPublication(id: string, budgetMs: number): Promise<RunR
       return { ...base, errorMessage: "Falta la aprobación." };
     }
     const allowPublish = Date.now() >= new Date(item.scheduledAt).getTime();
-    const outcome = await advance(item, { deadline, allowPublish });
+    const outcome = await advance(item, {
+      deadline,
+      allowPublish,
+      onProgress: async (pubState, pd) => {
+        await updateContentItem(id, { pubState, pubData: JSON.stringify(pd), errorMessage: null });
+      },
+    });
 
     if (outcome.kind === "published") {
       const updated = await updateContentItem(id, {
