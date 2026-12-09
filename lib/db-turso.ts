@@ -1,5 +1,5 @@
 import { createClient as createLibsqlClient, type Client as LibsqlClient } from "@libsql/client";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 
 // Versión "archivo B" de lib/db.ts: misma capa de acceso a datos, misma
@@ -281,6 +281,18 @@ async function initSchema() {
       userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       createdAt TEXT NOT NULL,
       UNIQUE(clientId, userId)
+    );
+
+    -- Claves de API personales (Claude Code / conector MCP). Se guarda solo
+    -- el hash SHA-256; la clave entera se enseña una única vez al crearla.
+    CREATE TABLE IF NOT EXISTS api_keys (
+      id TEXT PRIMARY KEY,
+      userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      prefix TEXT NOT NULL,
+      keyHash TEXT NOT NULL UNIQUE,
+      createdAt TEXT NOT NULL,
+      lastUsedAt TEXT
     );
   `);
 
@@ -1688,4 +1700,81 @@ export async function countRecentFailedLogins(attemptKey: string, minutes: numbe
     [attemptKey, since]
   );
   return row?.n ?? 0;
+}
+
+// ---------- Claves de API personales ----------
+
+export interface ApiKeyInfo {
+  id: string;
+  name: string;
+  prefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+function sha256Hex(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+/** Crea una clave nueva y devuelve la clave entera (solo esta vez). */
+export async function createApiKey(userId: string, name: string): Promise<{ key: string; info: ApiKeyInfo }> {
+  await ensureInit();
+  const key = `nx_${randomBytes(24).toString("base64url")}`;
+  const info: ApiKeyInfo = { id: randomUUID(), name, prefix: key.slice(0, 9), createdAt: now(), lastUsedAt: null };
+  await run(`INSERT INTO api_keys (id, userId, name, prefix, keyHash, createdAt) VALUES (?, ?, ?, ?, ?, ?)`, [
+    info.id, userId, name, info.prefix, sha256Hex(key), info.createdAt,
+  ]);
+  return { key, info };
+}
+
+export async function listApiKeys(userId: string): Promise<ApiKeyInfo[]> {
+  await ensureInit();
+  return all<ApiKeyInfo>(
+    `SELECT id, name, prefix, createdAt, lastUsedAt FROM api_keys WHERE userId = ? ORDER BY createdAt DESC`,
+    [userId]
+  );
+}
+
+export async function deleteApiKey(id: string, userId: string): Promise<boolean> {
+  await ensureInit();
+  const rs = await run(`DELETE FROM api_keys WHERE id = ? AND userId = ?`, [id, userId]);
+  return rs.rowsAffected > 0;
+}
+
+/** Usuario dueño de una clave personal (o undefined si no existe). */
+export async function getUserByApiKey(key: string): Promise<PublicUser | undefined> {
+  await ensureInit();
+  if (!/^nx_[A-Za-z0-9_-]{20,}$/.test(key)) return undefined;
+  const row = await get<{ id: string; userId: string; lastUsedAt: string | null }>(
+    `SELECT id, userId, lastUsedAt FROM api_keys WHERE keyHash = ?`,
+    [sha256Hex(key)]
+  );
+  if (!row) return undefined;
+  // Apuntar el último uso como mucho una vez por hora (menos escrituras).
+  if (!row.lastUsedAt || Date.now() - new Date(row.lastUsedAt).getTime() > 3_600_000) {
+    await run(`UPDATE api_keys SET lastUsedAt = ? WHERE id = ?`, [now(), row.id]);
+  }
+  return getUserById(row.userId);
+}
+
+/** Clientes a los que tiene acceso un usuario (para la API y el conector). */
+export async function listClientsBasicForUser(
+  userId: string
+): Promise<{ id: string; name: string; igHandle: string | null; connected: number }[]> {
+  await ensureInit();
+  return all(
+    `SELECT c.id, c.name, c.igHandle,
+            (c.accessToken IS NOT NULL AND c.accessToken != '' AND c.igUserId IS NOT NULL AND c.igUserId != '') AS connected
+       FROM clients c WHERE ${ACCESSIBLE_CLIENTS_SQL} ORDER BY c.name`,
+    [userId, userId, userId]
+  );
+}
+
+/** Publicaciones de un cliente entre dos fechas (ISO), para el conector. */
+export async function listScheduleForClient(clientId: string, fromIso: string, toIso: string): Promise<ContentItem[]> {
+  await ensureInit();
+  return all<ContentItem>(
+    `SELECT * FROM content_items WHERE clientId = ? AND scheduledAt >= ? AND scheduledAt < ? ORDER BY scheduledAt ASC`,
+    [clientId, fromIso, toIso]
+  );
 }

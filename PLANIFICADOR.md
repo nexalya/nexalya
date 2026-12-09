@@ -65,6 +65,25 @@ node --env-file=.env.local scripts/planner-push.mjs --cliente "Importalia" --for
   --fecha "2026-11-18 13:00" --texto copy.txt --figma "https://www.figma.com/design/…" reel.mp4
 ```
 
+## Claves personales y conector MCP (para el equipo)
+
+Cada persona crea su clave en **Usuarios → Mis claves de API** (se enseña una
+sola vez). La clave actúa como esa persona: solo ve sus clientes, y todo lo
+que crea o cambia queda **pendiente de aprobación**. Aprobar y «Publicar
+ahora» siguen siendo solo desde la web. Borrar la clave la desactiva al
+momento sin afectar a nadie más.
+
+- **Conector para Claude** (ver clientes, ver lo programado, mover de hora,
+  cambiar el texto), en la Terminal del Mac:
+  ```bash
+  claude mcp add --scope user --transport http nexalya https://nexalya.es/api/mcp --header "Authorization: Bearer nx_…"
+  ```
+- **Subir piezas nuevas con archivos**: `scripts/planner-push.mjs` con
+  `NEXALYA_URL=https://nexalya.es` y `NEXALYA_API_KEY=nx_…` en el entorno (no
+  hace falta el repositorio, el script funciona suelto con Node 20+).
+
+El conector está en `app/api/mcp/route.ts` (MCP «Streamable HTTP» sin estado).
+
 ## Probar en local sin tocar nada real
 
 En local Nexalya usa la base de datos de producción. Para probar el

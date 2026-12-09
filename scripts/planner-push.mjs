@@ -5,7 +5,8 @@
 //
 // Lo usa Claude (y cualquiera del equipo) desde el Mac. Necesita:
 //   NEXALYA_URL         p. ej. https://nexalya.es  (o http://localhost:3100)
-//   PLANNER_API_TOKEN   la misma clave que está en las variables de Netlify
+//   NEXALYA_API_KEY     clave personal «nx_…» (Nexalya → Usuarios → Claves de API)
+//   (o PLANNER_API_TOKEN, la clave compartida que está en Netlify)
 //
 // Uso:
 //   node scripts/planner-push.mjs --clientes
@@ -29,9 +30,9 @@ const opt = (name) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 const BASE = (process.env.NEXALYA_URL || "").replace(/\/$/, "");
-const TOKEN = process.env.PLANNER_API_TOKEN || "";
+const TOKEN = process.env.NEXALYA_API_KEY || process.env.PLANNER_API_TOKEN || "";
 if (!BASE || !TOKEN) {
-  console.error("Faltan NEXALYA_URL y/o PLANNER_API_TOKEN en el entorno.");
+  console.error("Faltan NEXALYA_URL y NEXALYA_API_KEY (tu clave personal de Nexalya) en el entorno.");
   process.exit(1);
 }
 const auth = { Authorization: `Bearer ${TOKEN}` };
