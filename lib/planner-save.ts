@@ -26,9 +26,14 @@ export interface PlannerBody {
   /** true = debe esperar el OK antes de publicarse */
   needsApproval?: boolean;
   figmaUrl?: string | null;
+  /** Publicar también en la página de Facebook: true/false fijo, null = sí si hay página. */
+  fbPublish?: boolean | null;
+  /** Texto propio para Facebook; vacío o null = el mismo de Instagram. */
+  fbCaption?: string | null;
 }
 
-type Built = { ok: true; data: Partial<ContentItem> } | { ok: false; error: string };
+type FacebookOptions = { fbPublish: number | null; fbCaption: string | null };
+type Built = { ok: true; data: Partial<ContentItem>; facebook: FacebookOptions } | { ok: false; error: string };
 
 function titleFrom(caption: string): string {
   const first = caption.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
@@ -135,7 +140,12 @@ export async function buildPlannerPatch(
     data.pubState = null;
     data.pubData = null;
   }
-  return { ok: true, data };
+  const facebook: FacebookOptions = {
+    fbPublish:
+      body.fbPublish === undefined ? existing?.fbPublish ?? null : body.fbPublish === null ? null : body.fbPublish ? 1 : 0,
+    fbCaption: body.fbCaption === undefined ? existing?.fbCaption ?? null : body.fbCaption?.trim() ? body.fbCaption.slice(0, 5000) : null,
+  };
+  return { ok: true, data, facebook };
 }
 
 /** No se puede tocar lo publicado ni lo que se está subiendo en este momento. */

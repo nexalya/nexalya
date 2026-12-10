@@ -470,6 +470,7 @@ function QueueList({ items, onOpen }: { items: PlannerItem[]; onOpen: (i: Planne
             </span>
             <span className="block truncate text-sm text-slate-800">{i.title}</span>
             {i.errorMessage && <span className="block truncate text-xs text-red-600">{i.errorMessage}</span>}
+            {i.fbState === "FAILED" && <span className="block truncate text-xs text-red-600">Facebook: {i.fbError ?? "no se pudo publicar"}</span>}
           </span>
           <span className={`flex-shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${st.tone}`}>{st.label}</span>
         </button>

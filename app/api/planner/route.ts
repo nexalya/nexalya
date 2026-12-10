@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeForClient } from "@/lib/api-token";
-import { createContentItem } from "@/lib/db-turso";
+import { createContentItem, updateFacebookFields } from "@/lib/db-turso";
 import { buildPlannerPatch, type PlannerBody } from "@/lib/planner-save";
 
 // Crear una publicación nueva desde el compositor del Planificador.
@@ -34,5 +34,6 @@ export async function POST(req: NextRequest) {
     approval: d.approval ?? null,
     figmaUrl: d.figmaUrl ?? null,
   });
-  return NextResponse.json(item, { status: 201 });
+  await updateFacebookFields(item.id, built.facebook);
+  return NextResponse.json({ ...item, ...built.facebook }, { status: 201 });
 }

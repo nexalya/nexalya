@@ -95,6 +95,10 @@ export default function Composer({
   // null = automático: los reels llevan la etiqueta de IA, el resto no.
   const [aiLabel, setAiLabel] = useState<boolean | null>(item?.aiLabel ?? null);
   const aiLabelOn = aiLabel ?? (format === "REEL" || slots.some((x) => x.kind === "video"));
+  // Página de Facebook: null = sí (si el cliente la tiene conectada).
+  const [fbPublish, setFbPublish] = useState<boolean>(item?.fbPublish ?? true);
+  const [fbCaption, setFbCaption] = useState(item?.fbCaption ?? "");
+  const [fbOwnText, setFbOwnText] = useState(!!item?.fbCaption);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [publish, setPublish] = useState<PublishProgress | null>(null);
@@ -200,6 +204,7 @@ export default function Composer({
         autoPublish,
         shareToFeed,
         aiLabel,
+        ...(account.facebookPage ? { fbPublish, fbCaption: fbOwnText ? fbCaption : null } : {}),
         mode,
         needsApproval,
         figmaUrl: figmaUrl.trim() || null,
@@ -235,13 +240,26 @@ export default function Composer({
         permalink?: string | null;
         busy?: boolean;
         error?: string;
+        fbState?: string | null;
+        fbError?: string | null;
       };
       if (!res.ok) {
         setPublish({ label: r.error ?? "No se pudo publicar.", failed: true });
         return;
       }
+      if (r.status === "PUBLISHED" && r.fbState === "WORKING") {
+        setPublish({ label: "Publicado en Instagram. Publicando en Facebook…" });
+        await new Promise((res2) => setTimeout(res2, 2500));
+        continue;
+      }
       if (r.status === "PUBLISHED") {
-        setPublish({ label: "Publicado en Instagram", done: true, permalink: r.permalink });
+        const label =
+          r.fbState === "PUBLISHED"
+            ? "Publicado en Instagram y en Facebook"
+            : r.fbState === "FAILED"
+              ? `Publicado en Instagram. En Facebook no se pudo: ${r.fbError ?? "error"}`
+              : "Publicado en Instagram";
+        setPublish({ label, done: true, permalink: r.permalink });
         return;
       }
       if (r.status === "FAILED") {
@@ -553,6 +571,54 @@ export default function Composer({
                     <span className="block text-xs text-slate-400">Instagram le pone la etiqueta «Info de IA». Los reels y los vídeos van marcados por defecto.</span>
                   </span>
                 </label>
+
+                {account.facebookPage && (
+                  <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-3 space-y-2.5">
+                    <label className="flex items-start gap-2.5 text-sm text-slate-700">
+                      <input type="checkbox" checked={fbPublish} onChange={(e) => setFbPublish(e.target.checked)} className="mt-0.5 h-4 w-4 accent-sky-600" />
+                      <span>
+                        Publicar también en Facebook
+                        <span className="block text-xs text-slate-500">En la página «{account.facebookPage}», justo después de Instagram.</span>
+                      </span>
+                    </label>
+                    {fbPublish && format !== "STORY" && (
+                      <>
+                        <label className="flex items-center gap-2.5 text-xs text-slate-600 pl-6">
+                          <input type="checkbox" checked={fbOwnText} onChange={(e) => setFbOwnText(e.target.checked)} className="h-3.5 w-3.5 accent-sky-600" />
+                          Usar otro texto en Facebook
+                        </label>
+                        {fbOwnText && (
+                          <textarea
+                            rows={5}
+                            value={fbCaption}
+                            onChange={(e) => setFbCaption(e.target.value)}
+                            placeholder="Texto para Facebook (si lo dejas vacío, se usa el de Instagram)"
+                            className="input resize-y leading-relaxed text-sm"
+                          />
+                        )}
+                      </>
+                    )}
+                    {item?.fbState && (
+                      <p className={`text-xs ${item.fbState === "FAILED" ? "text-red-600" : "text-sky-800"}`}>
+                        {item.fbState === "PUBLISHED" ? (
+                          <>
+                            ✓ Publicada en Facebook
+                            {item.fbPermalink && (
+                              <>
+                                {" · "}
+                                <a href={item.fbPermalink} target="_blank" rel="noreferrer" className="underline">Ver</a>
+                              </>
+                            )}
+                          </>
+                        ) : item.fbState === "FAILED" ? (
+                          `No se pudo publicar en Facebook: ${item.fbError ?? "error"}`
+                        ) : (
+                          item.fbError ?? "Publicándose en Facebook…"
+                        )}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 <div>
                   <span className="label">Fecha y hora (Madrid)</span>

@@ -7,3 +7,4 @@ dev.db-journal
 data
 .DS_Store
 tsconfig.tsbuildinfo
+.next-sandbox

@@ -354,6 +354,25 @@ async function initSchema() {
   await ensureColumn("content_items", "approvedAt TEXT");
   await ensureColumn("content_items", "figmaUrl TEXT");
 
+  // ---- Página de Facebook (lib/fb-publish.ts) ----
+  // clients.fbPageId ya existía; se añaden el nombre y el token de la
+  // página (cifrado como el de Instagram). Se conecta con
+  // /api/facebook/oauth/start y se elige UNA página concreta.
+  await ensureColumn("clients", "fbPageName TEXT");
+  await ensureColumn("clients", "fbPageToken TEXT");
+  // fbPublish: NULL = sí si el cliente tiene página conectada · 1 = sí · 0 = no.
+  // fbCaption: texto propio para Facebook (NULL = el mismo de Instagram).
+  // fbState: NULL (aún no) · WORKING (publicándose en Facebook tras salir en
+  //   Instagram) · PUBLISHED · FAILED. fbData = en qué paso va.
+  await ensureColumn("content_items", "fbPublish INTEGER");
+  await ensureColumn("content_items", "fbCaption TEXT");
+  await ensureColumn("content_items", "fbState TEXT");
+  await ensureColumn("content_items", "fbData TEXT");
+  await ensureColumn("content_items", "fbRemoteId TEXT");
+  await ensureColumn("content_items", "fbPermalink TEXT");
+  await ensureColumn("content_items", "fbError TEXT");
+  await ensureColumn("content_items", "fbAttempts INTEGER DEFAULT 0");
+
   // ---- Espacios de trabajo y onboarding ----
   await ensureColumn("users", "workspaceId TEXT");
   await ensureColumn("users", "workspaceRole TEXT");
@@ -428,6 +447,8 @@ export interface Client {
   canRecordVideo: number | null;
   onCamera: string | null;
   hasOwnPhotos: number | null;
+  /** Página de Facebook conectada (el token se lee aparte, ver getClientFacebookPage). */
+  fbPageName?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -468,6 +489,14 @@ export interface ContentItem {
   approvalNote: string | null;
   approvedAt: string | null;
   figmaUrl: string | null;
+  fbPublish?: number | null;
+  fbCaption?: string | null;
+  fbState?: string | null;
+  fbData?: string | null;
+  fbRemoteId?: string | null;
+  fbPermalink?: string | null;
+  fbError?: string | null;
+  fbAttempts?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -574,7 +603,11 @@ const ACCESSIBLE_CLIENTS_SQL = `(c.workspaceId = (SELECT u.workspaceId FROM user
 // descifran al leer, así que el resto de la app los ve como siempre.
 function hydrateClient<T extends { accessToken: string | null } | undefined>(row: T): T {
   if (!row) return row;
-  return { ...row, accessToken: decryptSecret(row.accessToken) };
+  // El token de la página de Facebook no viaja en el cliente (las rutas
+  // de /api/clients lo devolverían al navegador): solo se lee con
+  // getClientFacebookPage, al publicar.
+  const { fbPageToken: _fbPageToken, ...rest } = row as typeof row & { fbPageToken?: string | null };
+  return { ...rest, accessToken: decryptSecret(row.accessToken) } as T;
 }
 // Clientes que el usuario NO ha ocultado de su vista (ver client_hidden).
 const NOT_HIDDEN_SQL = `c.id NOT IN (SELECT clientId FROM client_hidden WHERE userId = ?)`;
@@ -835,6 +868,14 @@ export async function listContentItems(filter?: {
     approvalNote: (r.approvalNote as string | null) ?? null,
     approvedAt: (r.approvedAt as string | null) ?? null,
     figmaUrl: (r.figmaUrl as string | null) ?? null,
+    fbPublish: (r.fbPublish as number | null) ?? null,
+    fbCaption: (r.fbCaption as string | null) ?? null,
+    fbState: (r.fbState as string | null) ?? null,
+    fbData: (r.fbData as string | null) ?? null,
+    fbRemoteId: (r.fbRemoteId as string | null) ?? null,
+    fbPermalink: (r.fbPermalink as string | null) ?? null,
+    fbError: (r.fbError as string | null) ?? null,
+    fbAttempts: (r.fbAttempts as number | null) ?? 0,
     createdAt: r.createdAt as string,
     updatedAt: r.updatedAt as string,
     client: {
@@ -1476,8 +1517,10 @@ export async function listDuePublications(untilIso: string): Promise<string[]> {
   await ensureInit();
   const rows = await all<{ id: string }>(
     `SELECT id FROM content_items
-      WHERE autoPublish = 1 AND status = 'SCHEDULED' AND scheduledAt <= ?
-        AND (approval IS NULL OR approval = 'APPROVED')
+      WHERE ((autoPublish = 1 AND status = 'SCHEDULED' AND scheduledAt <= ?
+              AND (approval IS NULL OR approval = 'APPROVED'))
+             -- ya salió en Instagram y falta terminar en Facebook
+             OR (status = 'PUBLISHED' AND fbState = 'WORKING'))
         AND (pubLockedUntil IS NULL OR pubLockedUntil < ?)
       ORDER BY scheduledAt ASC LIMIT 20`,
     [untilIso, now()]
@@ -1505,6 +1548,50 @@ export async function claimPublication(id: string, lockSeconds: number): Promise
 export async function releasePublication(id: string) {
   await ensureInit();
   await run(`UPDATE content_items SET pubLockedUntil = NULL WHERE id = ?`, [id]);
+}
+
+// ---------- Página de Facebook ----------
+
+export async function setClientFacebookPage(id: string, page: { id: string; name: string; token: string } | null) {
+  await ensureInit();
+  await run(`UPDATE clients SET fbPageId = ?, fbPageName = ?, fbPageToken = ?, updatedAt = ? WHERE id = ?`, [
+    page?.id ?? null,
+    page?.name ?? null,
+    page ? encryptSecret(page.token) : null,
+    now(),
+    id,
+  ]);
+}
+
+/** Página de Facebook del cliente con su token descifrado (solo para publicar). */
+export async function getClientFacebookPage(clientId: string): Promise<{ id: string; name: string; token: string } | null> {
+  await ensureInit();
+  const row = await get<{ fbPageId: string | null; fbPageName: string | null; fbPageToken: string | null }>(
+    `SELECT fbPageId, fbPageName, fbPageToken FROM clients WHERE id = ?`,
+    [clientId]
+  );
+  const token = decryptSecret(row?.fbPageToken ?? null);
+  if (!row?.fbPageId || !token) return null;
+  return { id: row.fbPageId, name: row.fbPageName ?? "Página de Facebook", token };
+}
+
+type FacebookFields = Pick<
+  ContentItem,
+  "fbPublish" | "fbCaption" | "fbState" | "fbData" | "fbRemoteId" | "fbPermalink" | "fbError" | "fbAttempts"
+>;
+
+/** Cambia solo los campos de Facebook de una pieza (no toca nada de Instagram). */
+export async function updateFacebookFields(id: string, data: Partial<FacebookFields>) {
+  await ensureInit();
+  const sets: string[] = [];
+  const args: SqlArg[] = [];
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) continue;
+    sets.push(`${key} = ?`);
+    args.push(value as SqlArg);
+  }
+  if (!sets.length) return;
+  await run(`UPDATE content_items SET ${sets.join(", ")}, updatedAt = ? WHERE id = ?`, [...args, now(), id]);
 }
 
 /** Todos los clientes, solo con datos públicos (para la clave de API del Planificador). */

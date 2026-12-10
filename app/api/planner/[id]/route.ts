@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { getContentItem, updateContentItem, userCanAccessClient } from "@/lib/db-turso";
+import { getContentItem, updateContentItem, updateFacebookFields, userCanAccessClient } from "@/lib/db-turso";
 import { buildPlannerPatch, lockedReason, type PlannerBody } from "@/lib/planner-save";
 
 // Editar una publicación del Planificador (también una pieza del plan que
@@ -33,5 +33,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const built = await buildPlannerPatch(existing.clientId, body as PlannerBody, existing);
   if (!built.ok) return NextResponse.json({ error: built.error }, { status: 400 });
   const item = await updateContentItem(id, built.data);
-  return NextResponse.json(item);
+  await updateFacebookFields(id, built.facebook);
+  return NextResponse.json({ ...item, ...built.facebook });
 }

@@ -25,11 +25,14 @@
 
 import {
   claimPublication,
+  getClientFacebookPage,
   getContentItem,
   releasePublication,
   updateContentItem,
+  updateFacebookFields,
   type ContentItemWithClient,
 } from "@/lib/db-turso";
+import { advanceFacebook } from "@/lib/fb-publish";
 import { publicMediaUrl, publicVideoUrl } from "@/lib/media-store";
 import { parseMedia, validatePublication, type PlannerFormat, type PlannerMedia, type PubData } from "@/lib/planner";
 
@@ -285,6 +288,49 @@ export interface RunResult {
   errorMessage: string | null;
   permalink: string | null;
   busy?: boolean;
+  /** Página de Facebook: WORKING / PUBLISHED / FAILED (null = no va a Facebook) */
+  fbState?: string | null;
+  fbError?: string | null;
+}
+
+/**
+ * Avanza la publicación en la página de Facebook de una pieza que ya salió
+ * en Instagram (fbState = WORKING).
+ */
+async function runFacebook(item: ContentItemWithClient, deadline: number): Promise<{ fbState: string; fbError: string | null }> {
+  const page = await getClientFacebookPage(item.clientId);
+  if (!page) {
+    const fbError = "La página de Facebook ya no está conectada.";
+    await updateFacebookFields(item.id, { fbState: "FAILED", fbError, fbData: null });
+    return { fbState: "FAILED", fbError };
+  }
+  const outcome = await advanceFacebook(item, page, deadline);
+  if (outcome.kind === "published") {
+    await updateFacebookFields(item.id, {
+      fbState: "PUBLISHED",
+      fbRemoteId: outcome.remoteId,
+      fbPermalink: outcome.permalink,
+      fbData: null,
+      fbError: null,
+    });
+    return { fbState: "PUBLISHED", fbError: null };
+  }
+  if (outcome.kind === "waiting") {
+    await updateFacebookFields(item.id, { fbData: JSON.stringify(outcome.fbData), fbError: null });
+    return { fbState: "WORKING", fbError: null };
+  }
+  const attempts = (item.fbAttempts ?? 0) + 1;
+  if (outcome.retryable && attempts < MAX_ATTEMPTS) {
+    const fbError = `Reintentando (${attempts}/${MAX_ATTEMPTS - 1}): ${outcome.error}`;
+    await updateFacebookFields(item.id, {
+      fbAttempts: attempts,
+      fbData: outcome.fbData ? JSON.stringify(outcome.fbData) : item.fbData ?? null,
+      fbError,
+    });
+    return { fbState: "WORKING", fbError };
+  }
+  await updateFacebookFields(item.id, { fbState: "FAILED", fbAttempts: attempts, fbData: null, fbError: outcome.error });
+  return { fbState: "FAILED", fbError: outcome.error };
 }
 
 /**
@@ -300,6 +346,10 @@ export async function runPublication(id: string, budgetMs: number): Promise<RunR
   if (!claimed) return { ...base, busy: true };
 
   try {
+    // Ya salió en Instagram y falta terminar en la página de Facebook.
+    if (item.status === "PUBLISHED" && item.fbState === "WORKING") {
+      return { ...base, ...(await runFacebook(item, deadline)) };
+    }
     if (item.status !== "SCHEDULED" || item.autoPublish !== 1) return base;
     // Sin el OK no se sube nada a Instagram (ni siquiera se prepara).
     if (item.approval === "PENDING" || item.approval === "CHANGES") {
@@ -323,7 +373,16 @@ export async function runPublication(id: string, budgetMs: number): Promise<RunR
         pubState: null,
         errorMessage: null,
       });
-      return { id, status: updated.status, pubState: null, errorMessage: null, permalink: updated.permalink };
+      const result: RunResult = { id, status: updated.status, pubState: null, errorMessage: null, permalink: updated.permalink };
+      // Y a continuación en la página de Facebook, si el cliente la tiene
+      // conectada y la pieza no lo desactiva (fbPublish = 0).
+      if (item.fbPublish !== 0 && (await getClientFacebookPage(item.clientId))) {
+        await updateFacebookFields(id, { fbState: "WORKING", fbData: null, fbError: null, fbAttempts: 0 });
+        const fresh = await getContentItem(id);
+        if (fresh && deadline - Date.now() > 3000) return { ...result, ...(await runFacebook(fresh, deadline)) };
+        return { ...result, fbState: "WORKING", fbError: null };
+      }
+      return result;
     }
     if (outcome.kind === "waiting") {
       await updateContentItem(id, { pubState: outcome.pubState, pubData: JSON.stringify(outcome.pubData), errorMessage: null });

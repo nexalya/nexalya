@@ -9,6 +9,8 @@ export interface PlannerAccount {
   handle: string | null;
   avatarUrl: string | null;
   connected: boolean;
+  /** Página de Facebook conectada (null = no hay): lo publicado sale también allí. */
+  facebookPage: string | null;
 }
 
 export interface PlannerItem {
@@ -30,4 +32,12 @@ export interface PlannerItem {
   approval: string | null;
   approvalNote: string | null;
   figmaUrl: string | null;
+  /** Publicar también en la página de Facebook: null = sí si hay página conectada. */
+  fbPublish: boolean | null;
+  /** Texto propio para Facebook (null = el mismo que Instagram). */
+  fbCaption: string | null;
+  /** WORKING / PUBLISHED / FAILED en Facebook (null = aún no). */
+  fbState: string | null;
+  fbError: string | null;
+  fbPermalink: string | null;
 }

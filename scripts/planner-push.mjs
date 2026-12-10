@@ -13,6 +13,7 @@
 //   node scripts/planner-push.mjs --cliente "Importalia" --formato REEL \
 //        --fecha "2026-11-18 13:00" --texto copy.txt \
 //        --figma "https://www.figma.com/design/…?node-id=…" reel.mp4
+//   (--texto-fb copy-facebook.txt: texto distinto para la página de Facebook)
 //   (CARRUSEL: varios archivos en orden; POST/STORY: uno)
 //
 // Las imágenes se convierten a JPG con `sips` (de serie en macOS). Medidas y
@@ -56,11 +57,13 @@ const format = (opt("formato") || "").toUpperCase();
 const when = opt("fecha");
 const figma = opt("figma") || null;
 const captionFile = opt("texto");
+// --texto-fb copy-facebook.txt: texto propio para la página de Facebook
+const fbCaptionFile = opt("texto-fb");
 const shareToFeed = !args.includes("--no-feed");
 // --ia si|no: etiqueta «Info de IA» fija; sin la opción, automático (reels sí, imágenes no)
 const iaOpt = opt("ia");
 const aiLabel = iaOpt === undefined ? null : /^(si|sí|yes|true|1)$/i.test(iaOpt);
-const valued = new Set(["--cliente", "--formato", "--fecha", "--figma", "--texto", "--ia"]);
+const valued = new Set(["--cliente", "--formato", "--fecha", "--figma", "--texto", "--texto-fb", "--ia"]);
 const files = args.filter((a, i) => !a.startsWith("--") && !valued.has(args[i - 1]));
 
 if (!clientName || !["REEL", "POST", "CARRUSEL", "STORY"].includes(format) || !when || !files.length) {
@@ -168,6 +171,7 @@ try {
   }
 
   const caption = captionFile ? (await readFile(captionFile, "utf8")).trim() : "";
+  const fbCaption = fbCaptionFile ? (await readFile(fbCaptionFile, "utf8")).trim() : undefined;
   const item = await api("/api/planner", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -180,6 +184,7 @@ try {
       autoPublish: true,
       shareToFeed,
       aiLabel,
+      ...(fbCaption ? { fbCaption } : {}),
       figmaUrl: figma,
       mode: "schedule",
     }),

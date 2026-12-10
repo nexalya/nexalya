@@ -8,6 +8,8 @@ import ClientSharing from "@/components/ClientSharing";
 import InstagramConnectionForm from "@/components/InstagramConnectionForm";
 import ClientVisibilityButton from "@/components/ClientVisibilityButton";
 import { isInstagramOAuthConfigured } from "@/lib/instagram-oauth";
+import FacebookPageConnection from "@/components/FacebookPageConnection";
+import { isFacebookConfigured } from "@/lib/facebook-oauth";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +21,7 @@ export default async function ClientPage({
   // "item": id de una pieza concreta a preseleccionar en el calendario
   // (ej. al llegar desde la fecha de "Próximas publicaciones" del
   // Dashboard), para no tener que buscarla a mano en la lista del mes.
-  searchParams: Promise<{ item?: string; instagram?: string; motivo?: string }>;
+  searchParams: Promise<{ item?: string; instagram?: string; facebook?: string; motivo?: string }>;
 }) {
   const currentUser = await requireUser();
   const { id } = await params;
@@ -74,6 +76,13 @@ export default async function ClientPage({
         igHandle={client.igHandle}
         profilePictureUrl={client.igProfilePictureUrl}
         oauthError={sp.instagram === "error" ? sp.motivo ?? "error" : null}
+      />
+
+      <FacebookPageConnection
+        clientId={client.id}
+        pageName={client.fbPageName ?? null}
+        enabled={isFacebookConfigured()}
+        error={sp.facebook === "error" ? sp.motivo ?? "error" : null}
       />
 
       {/* Lista + panel de detalle (ver CalendarMasterDetail.tsx), igual que

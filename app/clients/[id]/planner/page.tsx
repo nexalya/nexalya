@@ -46,6 +46,11 @@ export default async function PlannerPage({
       approval: i.approval,
       approvalNote: i.approvalNote,
       figmaUrl: i.figmaUrl,
+      fbPublish: i.fbPublish === null || i.fbPublish === undefined ? null : i.fbPublish === 1,
+      fbCaption: i.fbCaption ?? null,
+      fbState: i.fbState ?? null,
+      fbError: i.fbError ?? null,
+      fbPermalink: i.fbPermalink ?? null,
     };
   });
 
@@ -55,6 +60,7 @@ export default async function PlannerPage({
     handle: client.igHandle,
     avatarUrl: client.igProfilePictureUrl,
     connected: !!(client.accessToken && client.igUserId),
+    facebookPage: client.fbPageName ?? null,
   };
 
   return (
