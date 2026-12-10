@@ -121,7 +121,27 @@ export interface FacebookPage {
   canPublish: boolean;
 }
 
-/** Páginas que la persona ha autorizado (solo las que marcó en Facebook). */
+type RawPage = { id: string; name: string; access_token?: string; tasks?: string[]; picture?: { data?: { url?: string } } };
+
+const PAGE_FIELDS = "id,name,access_token,tasks,picture{url}";
+
+function toPage(p: RawPage): FacebookPage | null {
+  if (!p.access_token) return null;
+  return {
+    id: p.id,
+    name: p.name,
+    pictureUrl: p.picture?.data?.url ?? null,
+    token: p.access_token,
+    canPublish: !p.tasks || p.tasks.includes("CREATE_CONTENT") || p.tasks.includes("MANAGE"),
+  };
+}
+
+/**
+ * Páginas que la persona ha autorizado. Primero las que administra
+ * directamente (/me/accounts); después las que cuelgan de un porfolio
+ * empresarial (Business Suite), que no salen en /me/accounts y se piden a
+ * través del porfolio (permiso business_management).
+ */
 export async function listPages(userToken: string): Promise<FacebookPage[]> {
   if (mock()) {
     return [
@@ -129,18 +149,53 @@ export async function listPages(userToken: string): Promise<FacebookPage[]> {
       { id: "mock_page_otra", name: "Otra página de prueba", pictureUrl: null, token: "mock-page-token-2", canPublish: true },
     ];
   }
-  const data = (await graphGet("/me/accounts", {
-    fields: "id,name,access_token,tasks,picture{url}",
-    limit: "100",
-    access_token: userToken,
-  })) as { data?: { id: string; name: string; access_token: string; tasks?: string[]; picture?: { data?: { url?: string } } }[] };
-  return (data.data ?? []).map((p) => ({
-    id: p.id,
-    name: p.name,
-    pictureUrl: p.picture?.data?.url ?? null,
-    token: p.access_token,
-    canPublish: !p.tasks || p.tasks.includes("CREATE_CONTENT") || p.tasks.includes("MANAGE"),
-  }));
+  const found = new Map<string, FacebookPage>();
+  const direct = (await graphGet("/me/accounts", { fields: PAGE_FIELDS, limit: "100", access_token: userToken })) as { data?: RawPage[] };
+  for (const raw of direct.data ?? []) {
+    const page = toPage(raw);
+    if (page) found.set(page.id, page);
+  }
+
+  try {
+    const biz = (await graphGet("/me/businesses", { fields: "id", limit: "50", access_token: userToken })) as { data?: { id: string }[] };
+    for (const b of biz.data ?? []) {
+      for (const edge of ["owned_pages", "client_pages"]) {
+        let list: RawPage[] = [];
+        try {
+          list = ((await graphGet(`/${b.id}/${edge}`, { fields: "id,name,access_token,picture{url}", limit: "100", access_token: userToken })) as { data?: RawPage[] }).data ?? [];
+        } catch {
+          continue;
+        }
+        for (const raw of list) {
+          if (found.has(raw.id)) continue;
+          let withToken = raw;
+          if (!raw.access_token) {
+            try {
+              withToken = { ...raw, ...((await graphGet(`/${raw.id}`, { fields: "access_token", access_token: userToken })) as { access_token?: string }) };
+            } catch {
+              continue;
+            }
+          }
+          const page = toPage(withToken);
+          if (page) found.set(page.id, page);
+        }
+      }
+    }
+  } catch {
+    // sin permiso business_management o sin porfolios: solo las directas
+  }
+  return [...found.values()];
+}
+
+/** Permisos que Facebook concedió de verdad (para explicar una lista vacía). */
+export async function grantedPermissions(userToken: string): Promise<string[]> {
+  if (mock()) return ["pages_show_list", "pages_manage_posts", "pages_read_engagement", "business_management"];
+  try {
+    const data = (await graphGet("/me/permissions", { access_token: userToken })) as { data?: { permission: string; status: string }[] };
+    return (data.data ?? []).filter((p) => p.status === "granted").map((p) => p.permission);
+  } catch {
+    return [];
+  }
 }
 
 // ---------- cookie temporal para elegir la página ----------

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { getClient, userCanAccessClient } from "@/lib/db-turso";
-import { listPages, PICK_COOKIE, readPickCookie } from "@/lib/facebook-oauth";
+import { grantedPermissions, listPages, PICK_COOKIE, readPickCookie } from "@/lib/facebook-oauth";
 import FacebookPagePicker from "@/components/FacebookPagePicker";
 
 export const dynamic = "force-dynamic";
@@ -20,9 +20,11 @@ export default async function FacebookPickPage({ params }: { params: Promise<{ i
   const userToken = readPickCookie((await cookies()).get(PICK_COOKIE)?.value, id);
   let pages: { id: string; name: string; pictureUrl: string | null; canPublish: boolean }[] = [];
   let error: string | null = null;
+  let granted: string[] = [];
   if (userToken) {
     try {
       pages = (await listPages(userToken)).map(({ token: _token, ...p }) => p);
+      if (!pages.length) granted = await grantedPermissions(userToken);
     } catch (err) {
       error = (err as Error).message;
     }
@@ -45,7 +47,7 @@ export default async function FacebookPickPage({ params }: { params: Promise<{ i
       ) : error ? (
         <div className="card p-5 text-sm text-red-600">No se pudieron leer tus páginas: {error}</div>
       ) : (
-        <FacebookPagePicker clientId={id} clientName={client.name} pages={pages} />
+        <FacebookPagePicker clientId={id} clientName={client.name} pages={pages} granted={granted} />
       )}
     </div>
   );
